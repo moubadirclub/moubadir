@@ -1,0 +1,18 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /profiles/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && fileName.matches(request.auth.uid + "-.*");
+    }
+    match /opportunities/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && fileName.matches(request.auth.uid + "-.*");
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
