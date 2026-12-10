@@ -61,6 +61,39 @@ export default function Dashboard() {
   const { theme, toggleTheme } = useTheme();
   const [opportunities, setOpportunities] = useState([]);
   const displayedOpportunities = firebaseEnabled ? opportunities : demoOpportunities(t);
+  const [completedRecords, setCompletedRecords] = useState([]);
+  const [showAllOpportunities, setShowAllOpportunities] = useState(false);
+  const [showAllCompleted, setShowAllCompleted] = useState(false);
+  const upcomingOpportunities = (firebaseEnabled ? opportunities : demoOpportunities(t))
+    .filter((opportunity) => opportunity.isCompleted !== true)
+    .filter((opportunity) => opportunity.isHidden !== true);
+  const publicCompletedInitiatives = (firebaseEnabled ? opportunities : [])
+    .filter((opportunity) => opportunity.isCompleted === true)
+    .filter((opportunity) => opportunity.isHidden !== true);
+  const legacyCompletedInitiatives = (firebaseEnabled ? completedRecords : [])
+    .filter((record) => !publicCompletedInitiatives.some((item) => item.completedInitiativeId === record.id))
+    .map((record) => ({
+      id:`completed-${record.id}`,
+      title:record.title,
+      category:record.category,
+      location:record.location,
+      date:record.date,
+      startTime:record.time,
+      spots:0,
+      isFull:true,
+      isCompleted:true,
+      isHidden:false,
+      image:record.images?.[0] || "/logo.jpg",
+      images:record.images || [],
+      description:record.description,
+      achievementReport:record.achievementReport,
+      taggedVolunteers:record.taggedVolunteers || [],
+      participants:record.taggedVolunteers || [],
+      completedInitiativeId:record.id,
+    }));
+  const completedInitiatives = [...publicCompletedInitiatives, ...legacyCompletedInitiatives];
+  const visibleUpcomingOpportunities = showAllOpportunities ? upcomingOpportunities : upcomingOpportunities.slice(0, 4);
+  const visibleCompletedInitiatives = showAllCompleted ? completedInitiatives : completedInitiatives.slice(0, 4);
   const [monthlyWinners, setMonthlyWinners] = useState([]);
   const [privateNotifications, setPrivateNotifications] = useState([]);
   const [broadcastNotifications, setBroadcastNotifications] = useState([]);
@@ -106,6 +139,15 @@ export default function Dashboard() {
       (snapshot) => setOpportunities(snapshot.docs
         .map((item) => ({ id:item.id, ...item.data() }))
         .filter((item) => item.isHidden !== true)),
+      (error) => setNotificationError(error.message)
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseEnabled) return undefined;
+    return onSnapshot(
+      collection(db, "completedInitiatives"),
+      (snapshot) => setCompletedRecords(snapshot.docs.map((item) => ({ id:item.id, ...item.data() }))),
       (error) => setNotificationError(error.message)
     );
   }, []);
@@ -438,10 +480,33 @@ export default function Dashboard() {
         </section>
 
         <section id="opportunities" className="opportunities">
-          <div className="section-heading"><div><span>{t("ui.dashboard.participationMakesDifference")}</span><h2>{t("common.opportunities")}</h2></div><Link href="#opportunities">{t("ui.dashboard.showAll")}</Link></div>
-          <div className="opportunity-grid">
-            {displayedOpportunities.map((opportunity) => <OpportunityCard key={opportunity.id} opportunity={opportunity} />)}
+          <div className="section-heading"><div><span>{t("ui.dashboard.participationMakesDifference")}</span><h2>{t("ui.dashboard.latest")}</h2></div>
+            {upcomingOpportunities.length > 4 && (
+              <button type="button" className="section-show-all" onClick={() => setShowAllOpportunities((value) => !value)}>
+                {showAllOpportunities ? t("ui.dashboard.showLess") : t("ui.dashboard.showAll")}
+              </button>
+            )}
           </div>
+          <div className="opportunity-grid">
+            {visibleUpcomingOpportunities.map((opportunity) => <OpportunityCard key={opportunity.id} opportunity={opportunity} />)}
+          </div>
+        </section>
+
+        <section id="completed-opportunities" className="opportunities completed-opportunities">
+          <div className="section-heading"><div><span>{t("ui.dashboard.participationMakesDifference")}</span><h2>{t("ui.admin.completedInitiatives")}</h2></div>
+            {completedInitiatives.length > 4 && (
+              <button type="button" className="section-show-all" onClick={() => setShowAllCompleted((value) => !value)}>
+                {showAllCompleted ? t("ui.dashboard.showLess") : t("ui.dashboard.showAll")}
+              </button>
+            )}
+          </div>
+          {completedInitiatives.length > 0 ? (
+            <div className="opportunity-grid">
+              {visibleCompletedInitiatives.map((opportunity) => <OpportunityCard key={opportunity.id} opportunity={opportunity} />)}
+            </div>
+          ) : (
+            <p className="empty-section">{t("ui.admin.noneCompleted")}</p>
+          )}
         </section>
 
         <section className="suggestions-section challenge-section">
@@ -538,7 +603,7 @@ export default function Dashboard() {
 
       <nav className="bottom-nav" style={{ gridTemplateColumns:`repeat(${isAdmin ? 5 : 4}, minmax(0, 1fr))` }}>
         <Link href="/" className={activeView === "home" ? "active" : ""}><Home /><span>{t("common.home")}</span></Link>
-        <Link href="/#opportunities"><Medal /><span>{t("ui.dashboard.opportunities")}</span></Link>
+        <Link href="/#completed-opportunities"><Medal /><span>{t("ui.admin.completedInitiatives")}</span></Link>
         <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={() => setActiveView("my-card")}><UserRound /><span>{t("ui.dashboard.myCard")}</span></Link>
         <Link href="/settings"><Settings /><span>{t("ui.dashboard.settings")}</span></Link>
         {isAdmin && <Link href="/admin"><Settings /><span>{t("ui.dashboard.admin")}</span></Link>}

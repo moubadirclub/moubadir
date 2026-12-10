@@ -155,7 +155,7 @@ export default function OpportunityCard({ opportunity }) {
           <span><MapPin size={16} />{opportunity.location}</span>
           {opportunity.meetingMapUrl && <a href={opportunity.meetingMapUrl} target="_blank" rel="noreferrer">{t("ui.opportunity.map")}</a>}
         </div>
-        <div className="opportunity-meta"><span><CalendarDays size={16} />{displayDate}</span><span><Users size={16} />{t("ui.opportunity.remainingSeats")}: {Math.max(0, Number(opportunity.spots || 0))}</span></div>
+        <div className="opportunity-meta"><span><CalendarDays size={16} />{displayDate}</span>{!opportunity.isCompleted && <span><Users size={16} />{t("ui.opportunity.remainingSeats")}: {Math.max(0, Number(opportunity.spots || 0))}</span>}</div>
         {(opportunity.description || opportunity.achievementReport) && (
           <p className="opportunity-report">
             {opportunity.achievementReport || opportunity.description}
@@ -192,9 +192,11 @@ export default function OpportunityCard({ opportunity }) {
             </div>
           </div>
         )}
-        <AnimatedButton disabled={joined} onClick={joinOpportunity}>
-          {waitlisted ? t("ui.opportunity.waitlist") : isFull ? t("common.full") : joined ? t("ui.opportunity.registered") : t("common.share")}
-        </AnimatedButton>
+        {!opportunity.isCompleted && (
+          <AnimatedButton disabled={joined} onClick={joinOpportunity}>
+            {waitlisted ? t("ui.opportunity.waitlist") : isFull ? t("common.full") : joined ? t("ui.opportunity.registered") : t("common.share")}
+          </AnimatedButton>
+        )}
         {joined && within24Hours && !attendanceConfirmed && (
           <button type="button" className="attendance-confirm-button" onClick={confirmAttendance}>{t("ui.opportunity.confirmAttendance")}</button>
         )}

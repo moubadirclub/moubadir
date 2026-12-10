@@ -118,7 +118,7 @@ service cloud.firestore {
     }
 
     match /completedInitiatives/{initiativeId} {
-      allow read: if signedIn();
+      allow read: if true;
       allow create, update, delete: if isAdmin();
     }
 

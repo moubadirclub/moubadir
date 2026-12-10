@@ -751,6 +751,7 @@ export default function AdminPage() {
           uid,
           name:`${member?.name || ""} ${member?.surname || ""}`.trim(),
           serialNumber:member?.serialNumber || "",
+          photoURL:member?.photoURL || "",
         };
       });
       const record = {
@@ -764,9 +765,64 @@ export default function AdminPage() {
         createdBy:user.uid,
         createdAt:serverTimestamp(),
       };
-      const completedId = firebaseEnabled
-        ? (await addDoc(collection(db, "completedInitiatives"), record)).id
-        : String(Date.now());
+      let completedId = String(Date.now());
+      if (firebaseEnabled) {
+        const completedRef = doc(collection(db, "completedInitiatives"));
+        const opportunityRef = doc(collection(db, "opportunities"));
+        const notificationRef = doc(collection(db, "notifications"));
+        const publicRecord = {
+          title:record.title,
+          category:record.category,
+          location:record.location,
+          date:record.date,
+          startTime:record.time,
+          spots:0,
+          isFull:true,
+          isCompleted:true,
+          isHidden:false,
+          image:completedImages[0],
+          images:completedImages,
+          description:record.description,
+          achievementReport:record.achievementReport,
+          taggedVolunteerIds:taggedVolunteers.map((member) => member.uid),
+          taggedVolunteers,
+          participants:taggedVolunteers,
+          completedInitiativeId:completedRef.id,
+          publishedAt:serverTimestamp(),
+          createdAt:serverTimestamp(),
+        };
+        const batch = writeBatch(db);
+        batch.set(completedRef, record);
+        batch.set(opportunityRef, publicRecord);
+        batch.set(notificationRef, {
+          recipientId:"all",
+          title:"مبادرة منجزة جديدة",
+          message:`تم نشر مبادرة ${record.title}${record.location ? ` في ${record.location}` : ""}.`,
+          createdAt:serverTimestamp(),
+        });
+        taggedVolunteers.forEach((member) => {
+          const volunteer = volunteers.find((item) => item.uid === member.uid);
+          const activities = Array.isArray(volunteer?.participationActivities) ? volunteer.participationActivities : [];
+          const activity = {
+            opportunityId:opportunityRef.id,
+            title:record.title,
+            location:record.location,
+            date:record.date,
+            image:completedImages[0],
+            description:record.achievementReport || record.description,
+            isCompleted:true,
+          };
+          batch.set(doc(db, "users", member.uid), {
+            participationActivities:[...activities.filter((item) => item.opportunityId !== opportunityRef.id), activity],
+            updatedAt:serverTimestamp(),
+          }, { merge:true });
+        });
+        await batch.commit();
+        completedId = completedRef.id;
+        setOpportunities((items) => [{ id:opportunityRef.id, ...publicRecord }, ...items.filter((item) => item.id !== opportunityRef.id)]);
+      } else {
+        setOpportunities((items) => [{ id:completedId, ...record, image:completedImages[0], spots:0, isFull:true, isCompleted:true }, ...items]);
+      }
       setCompletedInitiatives((items) => [{ id:completedId, ...record }, ...items]);
       await writeAudit({ action:"توثيق مبادرة منجزة", targetName:record.title, reason:record.location });
       setCompletedForm({ title:"", description:"", achievementReport:"", location:"", category:"", date:"", time:"", taggedVolunteerIds:[] });
