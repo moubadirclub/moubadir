@@ -132,6 +132,29 @@ export default function Dashboard() {
     return () => window.removeEventListener("hashchange", syncView);
   }, []);
 
+  const navigateHome = (event) => {
+    event.preventDefault();
+    setActiveView("home");
+    if (window.location.hash) {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    }
+    window.scrollTo({ top:0, behavior:"smooth" });
+  };
+
+  const navigateToCard = (event) => {
+    event.preventDefault();
+    setActiveView("my-card");
+    if (window.location.hash !== "#my-card") window.history.pushState(null, "", "#my-card");
+    window.scrollTo({ top:0, behavior:"smooth" });
+  };
+
+  const navigateToSection = (sectionId) => (event) => {
+    event.preventDefault();
+    setActiveView("home");
+    window.history.pushState(null, "", `/#${sectionId}`);
+    window.setTimeout(() => document.getElementById(sectionId)?.scrollIntoView({ behavior:"smooth" }), 0);
+  };
+
   useEffect(() => {
     if (!firebaseEnabled) return undefined;
     return onSnapshot(
@@ -348,9 +371,9 @@ export default function Dashboard() {
       <header className="navbar">
         <Link href="/" className="nav-logo"><Image src="/logo.jpg" alt="Rise & Lead" width={62} height={62} /></Link>
         <nav>
-          <Link href="/" className={activeView === "home" ? "active" : ""}><Home size={17} />{t("common.home")}</Link>
-          <Link href="/#opportunities">{t("ui.dashboard.latest")}</Link>
-          <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={() => setActiveView("my-card")}>{t("ui.dashboard.myCard")}</Link>
+          <Link href="/" className={activeView === "home" ? "active" : ""} onClick={navigateHome}><Home size={17} />{t("common.home")}</Link>
+          <Link href="/#opportunities" onClick={navigateToSection("opportunities")}>{t("ui.dashboard.latest")}</Link>
+          <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={navigateToCard}>{t("ui.dashboard.myCard")}</Link>
           <Link href="/settings">{t("ui.dashboard.settings")}</Link>
           {isAdmin && <Link href="/admin">{t("ui.dashboard.admin")}</Link>}
         </nav>
@@ -602,9 +625,9 @@ export default function Dashboard() {
       </footer>
 
       <nav className="bottom-nav" style={{ gridTemplateColumns:`repeat(${isAdmin ? 5 : 4}, minmax(0, 1fr))` }}>
-        <Link href="/" className={activeView === "home" ? "active" : ""}><Home /><span>{t("common.home")}</span></Link>
-        <Link href="/#completed-opportunities"><Medal /><span>{t("ui.admin.completedInitiatives")}</span></Link>
-        <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={() => setActiveView("my-card")}><UserRound /><span>{t("ui.dashboard.myCard")}</span></Link>
+        <Link href="/" className={activeView === "home" ? "active" : ""} onClick={navigateHome}><Home /><span>{t("common.home")}</span></Link>
+        <Link href="/#completed-opportunities" onClick={navigateToSection("completed-opportunities")}><Medal /><span>{t("ui.admin.completedInitiatives")}</span></Link>
+        <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={navigateToCard}><UserRound /><span>{t("ui.dashboard.myCard")}</span></Link>
         <Link href="/settings"><Settings /><span>{t("ui.dashboard.settings")}</span></Link>
         {isAdmin && <Link href="/admin"><Settings /><span>{t("ui.dashboard.admin")}</span></Link>}
       </nav>
