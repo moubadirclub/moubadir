@@ -1,12 +1,12 @@
 "use client";
 
-import { CalendarDays, MapPin, Users } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, Users, X } from "lucide-react";
 import AnimatedButton from "@/components/AnimatedButton";
 import { useLanguage } from "@/context/LanguageContext";
 import { useAuth } from "@/context/AuthContext";
 import { db, firebaseEnabled } from "@/lib/firebase";
 import { doc, getDoc, runTransaction, serverTimestamp, updateDoc } from "firebase/firestore";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -17,6 +17,8 @@ export default function OpportunityCard({ opportunity }) {
   const [certificateId, setCertificateId] = useState(null);
   const [attendanceConfirmed, setAttendanceConfirmed] = useState(false);
   const [waitlisted, setWaitlisted] = useState(false);
+  const [completedModalOpen, setCompletedModalOpen] = useState(false);
+  const [slideIndex, setSlideIndex] = useState(0);
   const [now] = useState(() => Date.now());
   const isFull = opportunity.isFull;
   if (opportunity.isHidden) return null;
@@ -29,6 +31,33 @@ export default function OpportunityCard({ opportunity }) {
   const displayDate = opportunity.date && !Number.isNaN(Date.parse(opportunity.date))
     ? new Date(`${opportunity.date}T00:00:00`).toLocaleDateString(`${language}-DZ`)
     : opportunity.date;
+  const completedImages = Array.isArray(opportunity.images) && opportunity.images.length > 0
+    ? opportunity.images
+    : opportunity.image
+      ? [opportunity.image]
+      : ["https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=900&q=80"];
+
+  useEffect(() => {
+    if (!opportunity.isCompleted || completedImages.length < 2) return undefined;
+    const interval = window.setInterval(() => {
+      setSlideIndex((current) => (current + 1) % completedImages.length);
+    }, 3600);
+    return () => window.clearInterval(interval);
+  }, [opportunity.isCompleted, completedImages.length]);
+
+  useEffect(() => {
+    if (!completedModalOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setCompletedModalOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [completedModalOpen]);
 
   const eventDate = opportunity.date ? new Date(opportunity.date) : null;
   const within24Hours = eventDate
@@ -136,6 +165,123 @@ export default function OpportunityCard({ opportunity }) {
       alert(errorMessage);
     }
   };
+
+  if (opportunity.isCompleted) {
+    const heroes = opportunity.taggedVolunteers || opportunity.participants || [];
+    const moveSlide = (direction) => {
+      setSlideIndex((current) => (current + direction + completedImages.length) % completedImages.length);
+    };
+
+    return (
+      <>
+        <article className="completed-opportunity-card" role="button" tabIndex={0}
+          onClick={() => setCompletedModalOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") setCompletedModalOpen(true);
+          }}>
+          <div className="completed-card-slider" aria-label={opportunity.title}>
+            {completedImages.map((image, index) => (
+              <div
+                className={`completed-card-slide ${index === slideIndex ? "active" : ""}`}
+                key={`${image}-${index}`}
+                aria-hidden={index !== slideIndex}
+              >
+                <Image src={image} alt={`${opportunity.title} ${index + 1}`} fill sizes="(max-width:600px) 100vw, (max-width:900px) 50vw, 25vw" unoptimized />
+              </div>
+            ))}
+            <span className="completed-category-badge">
+              {categoryTranslations[opportunity.category] || opportunity.category}
+            </span>
+            {completedImages.length > 1 && (
+              <>
+                <button type="button" className="completed-slider-arrow previous" aria-label="Previous image"
+                  onClick={(event) => { event.stopPropagation(); moveSlide(-1); }}>
+                  <ChevronRight size={18} />
+                </button>
+                <button type="button" className="completed-slider-arrow next" aria-label="Next image"
+                  onClick={(event) => { event.stopPropagation(); moveSlide(1); }}>
+                  <ChevronLeft size={18} />
+                </button>
+                <div className="completed-slider-dots">
+                  {completedImages.map((image, index) => (
+                    <button type="button" key={`${image}-dot-${index}`} className={index === slideIndex ? "active" : ""}
+                      aria-label={`Image ${index + 1}`}
+                      onClick={(event) => { event.stopPropagation(); setSlideIndex(index); }} />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="completed-card-footer">
+            <h3>{opportunity.title}</h3>
+          </div>
+        </article>
+
+        {completedModalOpen && (
+          <div className="completed-modal-backdrop" role="presentation" onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCompletedModalOpen(false);
+          }}>
+            <article className="completed-initiative-modal" role="dialog" aria-modal="true" aria-label={opportunity.title} dir={language === "ar" ? "rtl" : "ltr"}>
+              <button type="button" className="completed-modal-close" onClick={() => setCompletedModalOpen(false)} aria-label={t("admin.actions.close")}>
+                <X size={20} />
+              </button>
+              <header className="completed-article-header">
+                <span className="completed-article-category">
+                  {categoryTranslations[opportunity.category] || opportunity.category}
+                </span>
+                <h1>{opportunity.title}</h1>
+              </header>
+              <div className="completed-article-hero">
+                {completedImages.map((image, index) => (
+                  <div className="completed-article-image" key={`${image}-modal-${index}`}>
+                    <Image src={image} alt={`${opportunity.title} ${index + 1}`} fill sizes="(max-width:900px) 100vw, 760px" unoptimized />
+                  </div>
+                ))}
+              </div>
+              <div className="completed-article-meta">
+                {opportunity.location && <span><MapPin size={17} />{opportunity.location}</span>}
+                {opportunity.date && <span><CalendarDays size={17} />{displayDate}</span>}
+                {(opportunity.time || opportunity.startTime) && <span><Clock3 size={17} />{opportunity.time || opportunity.startTime}</span>}
+              </div>
+              <div className="completed-article-content">
+                {opportunity.description && (
+                  <section>
+                    <h2>{t("admin.fields.description")}</h2>
+                    <p>{opportunity.description}</p>
+                  </section>
+                )}
+                {opportunity.achievementReport && (
+                  <section>
+                    <h2>{t("admin.fields.achievementReport")}</h2>
+                    <p>{opportunity.achievementReport}</p>
+                  </section>
+                )}
+                {heroes.length > 0 && (
+                  <section className="completed-article-heroes">
+                    <h2>{t("ui.opportunity.heroes")}</h2>
+                    <div>
+                      {heroes.map((member) => (
+                        <Link
+                          href={`/volunteers/${encodeURIComponent(member.uid || member.serialNumber || "")}`}
+                          key={member.uid || member.serialNumber}
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {member.photoURL
+                            ? <Image src={member.photoURL} alt="" width={42} height={42} unoptimized />
+                            : <span>{member.name?.[0] || "م"}</span>}
+                          <b>@{member.name || member.surname || t("ui.opportunity.volunteer")} {member.surname || ""}</b>
+                        </Link>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            </article>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <article className="opportunity-card">
