@@ -5,8 +5,10 @@ import Link from "next/link";
 import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
 import { db, firebaseEnabled } from "@/lib/firebase";
 import DigitalVolunteerCard from "@/components/DigitalVolunteerCard";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function VolunteerPageClient({ uid }) {
+  const { language, t } = useLanguage();
   const [payload, setPayload] = useState({ loading:true, profile:null });
 
   useEffect(() => {
@@ -33,13 +35,13 @@ export default function VolunteerPageClient({ uid }) {
   }, [uid]);
 
   return (
-    <main className="public-volunteer-page" dir="rtl">
-      <Link className="policy-home" href="/#opportunities">العودة للمبادرات</Link>
+    <main className="public-volunteer-page" dir={language === "ar" ? "rtl" : "ltr"}>
+      <Link className="policy-home" href="/#opportunities">{t("ui.opportunity.returnInitiatives")}</Link>
       {payload.loading
-        ? <article className="public-volunteer-loading">جارٍ تحميل بطاقة المتطوع...</article>
+        ? <article className="public-volunteer-loading">{t("ui.opportunity.loadingVolunteerCard")}</article>
         : payload.profile
           ? <DigitalVolunteerCard user={{ uid:payload.profile.uid }} profile={payload.profile} />
-          : <article className="public-volunteer-loading">تعذر العثور على بطاقة هذا المتطوع.</article>}
+          : <article className="public-volunteer-loading">{t("ui.opportunity.volunteerCardNotFound")}</article>}
     </main>
   );
 }

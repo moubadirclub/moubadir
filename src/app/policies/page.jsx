@@ -1,28 +1,34 @@
-import Link from "next/link";
+"use client";
 
-export const metadata = {
-  title: "السياسات والخصوصية",
-  description: "سياسات الخصوصية والشروط القانونية لمنصة Rise & Lead.",
-};
+import { useEffect } from "react";
+import Link from "next/link";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function PoliciesPage() {
+  const { t } = useLanguage();
+
+  useEffect(() => {
+    document.title = `${t("ui.policy.title")} | Moubadir`;
+    document.querySelector('meta[name="description"]')?.setAttribute("content", t("ui.policy.privacyText"));
+  }, [t]);
+
   return (
     <main className="policy-page">
       <article>
-        <h1>السياسات والشروط والأحكام</h1>
+        <h1>{t("ui.policy.title")}</h1>
         <section>
-          <h2>الخصوصية</h2>
-          <p>تُستخدم بيانات الحساب والموقع الجغرافي وبيانات المشاركة حصراً لتشغيل المنصة وإدارة أنشطة التطوع وتحسين تجربة المتطوعين. لا يتم بيع البيانات الشخصية لأطراف تجارية.</p>
+          <h2>{t("ui.policy.privacy")}</h2>
+          <p>{t("ui.policy.privacyText")}</p>
         </section>
         <section>
-          <h2>التزامات المتطوع</h2>
-          <p>يلتزم المتطوع بالاحترام وسلامة الآخرين والحفاظ على خصوصية المستفيدين والتقيد بتعليمات المسؤولين عن النشاط.</p>
+          <h2>{t("ui.policy.volunteerCommitments")}</h2>
+          <p>{t("ui.policy.volunteerCommitmentsText")}</p>
         </section>
         <section>
-          <h2>حماية الحساب</h2>
-          <p>يُمنع مشاركة بيانات تسجيل الدخول أو استخدام المنصة لأغراض ضارة أو نشر معلومات مضللة.</p>
+          <h2>{t("ui.policy.accountSecurity")}</h2>
+          <p>{t("ui.policy.accountSecurityText")}</p>
         </section>
-        <Link className="policy-home" href="/">العودة إلى الصفحة الرئيسية</Link>
+        <Link className="policy-home" href="/">{t("ui.policy.home")}</Link>
       </article>
     </main>
   );

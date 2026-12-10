@@ -6,6 +6,7 @@ import fr from "@/locales/fr";
 import en from "@/locales/en";
 
 const dictionaries = { ar, fr, en };
+/** @type {import("react").Context<{language:string,setLanguage:(language:string)=>void,t:(key:string)=>string}|null>} */
 const LanguageContext = createContext(null);
 
 export function LanguageProvider({ children }) {
@@ -38,5 +39,7 @@ export function LanguageProvider({ children }) {
 }
 
 export function useLanguage() {
-  return useContext(LanguageContext);
+  const context = useContext(LanguageContext);
+  if (!context) throw new Error("useLanguage must be used within a LanguageProvider");
+  return context;
 }

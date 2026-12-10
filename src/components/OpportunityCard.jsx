@@ -11,7 +11,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 export default function OpportunityCard({ opportunity }) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const { user, profile } = useAuth();
   const [joined, setJoined] = useState(false);
   const [certificateId, setCertificateId] = useState(null);
@@ -20,6 +20,15 @@ export default function OpportunityCard({ opportunity }) {
   const [now] = useState(() => Date.now());
   const isFull = opportunity.isFull;
   if (opportunity.isHidden) return null;
+  const categoryTranslations = {
+    "بيئة": t("ui.opportunity.categoryEnvironment"),
+    "تعليم": t("ui.extra.opportunity.categoryEducation"),
+    "إغاثة": t("ui.extra.opportunity.categoryRelief"),
+    "صحة": t("ui.extra.opportunity.categoryHealth"),
+  };
+  const displayDate = opportunity.date && !Number.isNaN(Date.parse(opportunity.date))
+    ? new Date(`${opportunity.date}T00:00:00`).toLocaleDateString(`${language}-DZ`)
+    : opportunity.date;
 
   const eventDate = opportunity.date ? new Date(opportunity.date) : null;
   const within24Hours = eventDate
@@ -43,7 +52,11 @@ export default function OpportunityCard({ opportunity }) {
     if (profile?.suspendedUntil) {
       const suspendedUntil = new Date(profile.suspendedUntil);
       if (!Number.isNaN(suspendedUntil.getTime()) && suspendedUntil.getTime() > Date.now()) {
-        alert(`تم تعليق تسجيلك حتى ${suspendedUntil.toLocaleDateString("ar-DZ")} بسبب الالتزام.`);
+        const suspensionMessage = t("ui.opportunity.suspension").replace(
+          "{date}",
+          suspendedUntil.toLocaleDateString(`${language}-DZ`)
+        );
+        alert(suspensionMessage);
         return;
       }
     }
@@ -113,7 +126,14 @@ export default function OpportunityCard({ opportunity }) {
       });
       setJoined(true);
     } catch (error) {
-      alert(error.message === "No spots available" || error.message === "Registration closed" ? t("common.full") : error.message);
+      const errorMessage = error.message === "No spots available"
+        ? t("ui.extra.opportunity.noSpots")
+        : error.message === "Registration closed"
+          ? t("common.full")
+          : error.message === "Opportunity not found"
+            ? t("ui.extra.opportunity.notFound")
+            : error.message;
+      alert(errorMessage);
     }
   };
 
@@ -122,20 +142,20 @@ export default function OpportunityCard({ opportunity }) {
       <div className="opportunity-image">
         <Image
           src={opportunity.image || "https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=900&q=80"}
-          alt={opportunity.title || "Volunteer opportunity"}
+          alt={opportunity.title || t("ui.extra.opportunity.volunteerOpportunity")}
           fill
           sizes="(max-width:600px) 100vw, (max-width:900px) 50vw, 25vw"
           unoptimized
         />
-        <span>{opportunity.category || "بيئة"}</span>
+        <span>{categoryTranslations[opportunity.category] || opportunity.category || t("ui.opportunity.categoryEnvironment")}</span>
       </div>
       <div className="opportunity-content">
         <h3>{opportunity.title}</h3>
         <div className="opportunity-meta">
           <span><MapPin size={16} />{opportunity.location}</span>
-          {opportunity.meetingMapUrl && <a href={opportunity.meetingMapUrl} target="_blank" rel="noreferrer">الخريطة</a>}
+          {opportunity.meetingMapUrl && <a href={opportunity.meetingMapUrl} target="_blank" rel="noreferrer">{t("ui.opportunity.map")}</a>}
         </div>
-        <div className="opportunity-meta"><span><CalendarDays size={16} />{opportunity.date}</span><span><Users size={16} />المقاعد المتبقية: {Math.max(0, Number(opportunity.spots || 0))}</span></div>
+        <div className="opportunity-meta"><span><CalendarDays size={16} />{displayDate}</span><span><Users size={16} />{t("ui.opportunity.remainingSeats")}: {Math.max(0, Number(opportunity.spots || 0))}</span></div>
         {(opportunity.description || opportunity.achievementReport) && (
           <p className="opportunity-report">
             {opportunity.achievementReport || opportunity.description}
@@ -143,44 +163,44 @@ export default function OpportunityCard({ opportunity }) {
         )}
         {opportunity.meetingPoint && (
           <div className="opportunity-field-detail">
-            <strong>نقطة التجمع:</strong> {opportunity.meetingPoint}
+            <strong>{t("ui.opportunity.meetingPoint")}</strong> {opportunity.meetingPoint}
             {opportunity.meetingMapUrl && (
-              <> · <a href={opportunity.meetingMapUrl} target="_blank" rel="noreferrer">فتح الخريطة</a></>
+              <> · <a href={opportunity.meetingMapUrl} target="_blank" rel="noreferrer">{t("ui.opportunity.openMap")}</a></>
             )}
           </div>
         )}
-        {opportunity.supplies && <div className="opportunity-field-detail"><strong>المستلزمات:</strong> {opportunity.supplies}</div>}
+        {opportunity.supplies && <div className="opportunity-field-detail"><strong>{t("ui.opportunity.supplies")}</strong> {opportunity.supplies}</div>}
         {opportunity.coordinatorPhone && joined && (
-          <div className="opportunity-field-detail"><strong>منسق المبادرة:</strong> <a href={`tel:${opportunity.coordinatorPhone}`}>{opportunity.coordinatorPhone}</a></div>
+          <div className="opportunity-field-detail"><strong>{t("ui.opportunity.coordinator")}</strong> <a href={`tel:${opportunity.coordinatorPhone}`}>{opportunity.coordinatorPhone}</a></div>
         )}
         {Array.isArray(opportunity.taggedVolunteers || opportunity.participants) && (opportunity.taggedVolunteers || opportunity.participants).length > 0 && (
           <div className="opportunity-heroes">
-            <strong>أبطال المبادرة</strong>
+            <strong>{t("ui.opportunity.heroes")}</strong>
             <div>
               {(opportunity.taggedVolunteers || opportunity.participants).slice(0, 8).map((member) => (
                 <Link
                   href={`/volunteers/${encodeURIComponent(member.uid || member.serialNumber || "")}`}
                   key={member.uid || member.serialNumber}
-                  title={`فتح بطاقة ${member.name || "المتطوع"} ${member.surname || ""}`}
+                  title={`${t("ui.opportunity.openVolunteerCard")} ${member.name || t("ui.opportunity.volunteer")} ${member.surname || ""}`}
                 >
                   {member.photoURL
                     ? <Image src={member.photoURL} alt="" width={30} height={30} unoptimized />
-                    : <span>@{member.name?.[0] || "م"}</span>}
-                  <b>@{member.name || "متطوع"} {member.surname || ""}</b>
+                    : <span>@{member.name?.[0] || t("ui.extra.opportunity.volunteerInitial")}</span>}
+                  <b>@{member.name || t("ui.opportunity.volunteer")} {member.surname || ""}</b>
                 </Link>
               ))}
             </div>
           </div>
         )}
         <AnimatedButton disabled={joined} onClick={joinOpportunity}>
-          {waitlisted ? "قائمة الانتظار" : isFull ? t("common.full") : joined ? "تم التسجيل" : t("common.share")}
+          {waitlisted ? t("ui.opportunity.waitlist") : isFull ? t("common.full") : joined ? t("ui.opportunity.registered") : t("common.share")}
         </AnimatedButton>
         {joined && within24Hours && !attendanceConfirmed && (
-          <button type="button" className="attendance-confirm-button" onClick={confirmAttendance}>تأكيد حضوري</button>
+          <button type="button" className="attendance-confirm-button" onClick={confirmAttendance}>{t("ui.opportunity.confirmAttendance")}</button>
         )}
-        {attendanceConfirmed && <span className="attendance-confirmed">تم تأكيد حضورك</span>}
+        {attendanceConfirmed && <span className="attendance-confirmed">{t("ui.opportunity.attendanceConfirmed")}</span>}
         {certificateId && (
-          <a className="animated-button" href={`/verify/${certificateId}`} target="_blank" rel="noreferrer">تحميل الشهادة المعتمدة</a>
+          <a className="animated-button" href={`/verify/${certificateId}`} target="_blank" rel="noreferrer">{t("ui.opportunity.downloadCertificate")}</a>
         )}
       </div>
     </article>

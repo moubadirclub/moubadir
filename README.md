@@ -47,4 +47,3 @@ firebase deploy --only firestore:rules,storage
 npm run build
 npm start
 ```
-

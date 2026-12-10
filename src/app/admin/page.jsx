@@ -1,19 +1,59 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowLeft, Download, Eye, EyeOff, Moon, Plus, Search, Sun, Trash2, Upload, X } from "lucide-react";
-import { addDoc, collection, deleteDoc, doc, getDocs, runTransaction, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
+import { ArrowLeft, ClipboardList, Download, Eye, EyeOff, Lightbulb, Moon, Plus, Search, ShieldCheck, Sun, Trash2, Upload, UserRound, Users, X } from "lucide-react";
+import { addDoc, collection, deleteDoc, doc, getDocs, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { auth, db, firebaseEnabled, storage } from "@/lib/firebase";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/context/ThemeContext";
+import { useLanguage } from "@/context/LanguageContext";
+import LanguagePicker from "@/components/LanguagePicker";
+import { isPlatformAdmin } from "@/lib/admin";
+import locations from "@/data/algeria_locations.json";
+
+const compressImageFile = (file, t) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  const image = new window.Image();
+  reader.onerror = () => reject(new Error(t("ui.admin.imageReadError")));
+  reader.onload = () => {
+    image.onerror = () => reject(new Error(t("ui.admin.imageUnsupported")));
+    image.onload = () => {
+      const scale = Math.min(1, 720 / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) {
+        reject(new Error(t("ui.admin.imageCompressError")));
+        return;
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      let quality = 0.62;
+      let dataUrl = canvas.toDataURL("image/jpeg", quality);
+      while (dataUrl.length > 130000 && quality > 0.3) {
+        quality -= 0.08;
+        dataUrl = canvas.toDataURL("image/jpeg", quality);
+      }
+      if (dataUrl.length > 130000) {
+        reject(new Error(t("ui.admin.imageTooLarge")));
+        return;
+      }
+      resolve(dataUrl);
+    };
+    image.src = String(reader.result);
+  };
+  reader.readAsDataURL(file);
+});
 
 export default function AdminPage() {
   const { user, profile } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { language, t } = useLanguage();
+  const tRef = useRef(t);
   const [opportunities, setOpportunities] = useState(() => firebaseEnabled ? [] : [
     { id:"d1", title:"حملة زراعة الأشجار", location:"الجزائر العاصمة", date:"2026-12-02", spots:25, isFull:false, isHidden:false },
     { id:"d2", title:"جمع التبرعات الشتوية", location:"قسنطينة", date:"2026-12-14", spots:0, isFull:true, isHidden:false }
@@ -34,7 +74,7 @@ export default function AdminPage() {
   const [awardAmount, setAwardAmount] = useState("10");
   const [awardReason, setAwardReason] = useState("");
   const [actionError, setActionError] = useState("");
-  const [form, setForm] = useState({ title:"", category:"بيئة", location:"", date:"", spots:"20", image:"", meetingPoint:"", meetingMapUrl:"", supplies:"", coordinatorPhone:"", startTime:"", description:"", achievementReport:"", taggedVolunteerIds:[], isFull:false });
+  const [form, setForm] = useState({ title:"", category:"بيئة", location:"", wilaya:"", daira:"", municipality:"", neighborhood:"", date:"", spots:"20", image:"", meetingPoint:"", meetingMapUrl:"", supplies:"", coordinatorPhone:"", startTime:"", description:"", achievementReport:"", taggedVolunteerIds:[], isFull:false });
   const [suggestions, setSuggestions] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditQuery, setAuditQuery] = useState("");
@@ -44,28 +84,85 @@ export default function AdminPage() {
   const [volunteerTagQuery, setVolunteerTagQuery] = useState("");
   const [imagePreview, setImagePreview] = useState("");
   const [imageFile, setImageFile] = useState(null);
+  const [section, setSection] = useState("");
+  const [selectedTeamIds, setSelectedTeamIds] = useState([]);
+  const [completedInitiatives, setCompletedInitiatives] = useState([]);
+  const [completedFormOpen, setCompletedFormOpen] = useState(false);
+  const [completedForm, setCompletedForm] = useState({ title:"", description:"", achievementReport:"", location:"", category:"", date:"", time:"", taggedVolunteerIds:[] });
+  const [completedImages, setCompletedImages] = useState([]);
 
-  const adminEmails = (process.env.NEXT_PUBLIC_ADMIN_EMAILS || "").split(",").filter(Boolean);
-  const isAdmin = Boolean(
-    user && (
-      profile?.role === "admin"
-      || adminEmails.includes(user.email)
-      || user.email?.toLowerCase() === "mamobaby3@gmail.com"
-      || (!firebaseEnabled && user.uid === "demo-admin")
-    )
+  const isAdmin = isPlatformAdmin(user, profile);
+  const selectedWilaya = locations.find((item) => item.name === form.wilaya);
+  const selectedDaira = selectedWilaya?.dairas.find((item) => item.name === form.daira);
+  const canSubmitOpportunity = Boolean(
+    form.title.trim()
+    && form.wilaya
+    && form.daira
+    && form.municipality
+    && form.neighborhood.trim()
+    && form.date
+    && Number(form.spots) >= 1
+    && (imageFile || form.image)
+    && form.startTime
+    && form.meetingPoint.trim()
+    && (!editingId || form.category.trim())
   );
+  const canSubmitCompletedInitiative = Boolean(
+    completedForm.title.trim()
+    && completedForm.location.trim()
+    && completedForm.category.trim()
+    && completedForm.date
+    && completedForm.time
+    && completedForm.description.trim()
+    && completedForm.achievementReport.trim()
+    && completedImages.length > 0
+  );
+  const canSubmitAward = Number(awardAmount) > 0 && awardReason.trim().length > 0;
+  const localizedLocationName = (item) => {
+    if (item.code === "unassigned") return t("admin.locations.unassignedDaira");
+    if (language === "en") return item.nameEn || item.name;
+    if (language === "fr") return item.nameFr || item.name;
+    return item.name;
+  };
+
+  useEffect(() => {
+    const readSection = () => setSection(new URLSearchParams(window.location.search).get("section") || "");
+    readSection();
+    window.addEventListener("popstate", readSection);
+    return () => window.removeEventListener("popstate", readSection);
+  }, []);
+
+  const navigateSection = (nextSection) => {
+    const url = nextSection ? `/admin?section=${encodeURIComponent(nextSection)}` : "/admin";
+    window.history.pushState(null, "", url);
+    setSection(nextSection);
+  };
+
+  const openOpportunityForm = () => {
+    setEditingId(null);
+    setActionError("");
+    setForm({ title:"", category:"بيئة", location:"", wilaya:"", daira:"", municipality:"", neighborhood:"", date:"", spots:"20", image:"", meetingPoint:"", meetingMapUrl:"", supplies:"", coordinatorPhone:"", startTime:"", description:"", achievementReport:"", taggedVolunteerIds:[], isFull:false });
+    setImageFile(null);
+    setImagePreview("");
+    setFormOpen(true);
+  };
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   useEffect(() => {
     if (!firebaseEnabled) return;
     (async () => {
       try {
-        const [opportunitySnap, userSnap, registrationSnap, suggestionSnap, auditSnap, challengeSubmissionSnap] = await Promise.all([
+        const [opportunitySnap, userSnap, registrationSnap, suggestionSnap, auditSnap, challengeSubmissionSnap, completedSnap] = await Promise.all([
           getDocs(collection(db, "opportunities")),
           getDocs(collection(db, "users")),
           getDocs(collection(db, "registrations")),
           getDocs(collection(db, "suggestions")),
           getDocs(collection(db, "auditLogs")),
           getDocs(collection(db, "challengeSubmissions")),
+          getDocs(collection(db, "completedInitiatives")),
         ]);
         setOpportunities(opportunitySnap.docs.map((item) => ({ id:item.id, ...item.data() })));
         setVolunteers(userSnap.docs.map((item) => ({ uid:item.id, ...item.data() })));
@@ -83,8 +180,9 @@ export default function AdminPage() {
           .map((item) => ({ id:item.id, ...item.data() }))
           .sort((left, right) => (right.createdAt?.toMillis?.() || 0) - (left.createdAt?.toMillis?.() || 0)));
         setChallenges(challengeSubmissionSnap.docs.map((item) => ({ id:item.id, ...item.data() })));
+        setCompletedInitiatives(completedSnap.docs.map((item) => ({ id:item.id, ...item.data() })));
       } catch (error) {
-        setActionError(`تعذر تحميل بيانات الإدارة: ${error.message}`);
+        setActionError(`${tRef.current("ui.extra.admin.errorLoad")}: ${error.message}`);
       }
     })();
   }, []);
@@ -93,6 +191,34 @@ export default function AdminPage() {
     const haystack = `${item.name || ""} ${item.surname || ""} ${item.email || ""}`.toLowerCase();
     return haystack.includes(query.toLowerCase()) && (!wilayaFilter || item.wilaya === wilayaFilter);
   }), [volunteers, query, wilayaFilter]);
+  const localizeAuditAction = (action) => {
+    const labels = {
+      "إضافة مبادرة":"addInitiative",
+      "تعديل مبادرة":"editInitiative",
+      "تعديل مبادرة وتقرير إنجاز":"editCompleted",
+      "حذف مبادرة":"deleteInitiative",
+      "إغلاق مبادرة":"closeRegistration",
+      "فتح مبادرة":"openRegistration",
+      "إخفاء مبادرة":"hideInitiative",
+      "إظهار مبادرة":"showInitiative",
+      "حذف حساب متطوع":"deleteVolunteer",
+      "تعديل رصيد نقاط":"adjustPoints",
+      "منح نقاط":"awardPoints",
+      "تأكيد مشاركة وإصدار شهادة":"confirmParticipation",
+      "قبول تسجيل تطوع":"acceptRegistration",
+      "رفض تسجيل تطوع":"rejectRegistration",
+      "توثيق مبادرة منجزة":"publishCompleted",
+      "اعتماد تحدي سريع":"approveChallenge",
+      "رفض تحدي سريع":"rejectChallenge",
+      "حفظ فريق مبادرة":"saveTeam",
+      "تسجيل اعتذار":"attendanceExcused",
+      "تأكيد حضور":"attendancePresent",
+      "تسجيل غياب":"attendanceAbsent",
+      "فك تعليق":"liftSuspension",
+    };
+    const key = labels[action];
+    return key ? t(`ui.extra.auditActions.${key}`) : action;
+  };
 
   const writeAudit = async ({ action, targetId = "", targetName = "", reason = "" }) => {
     if (!firebaseEnabled) return;
@@ -140,7 +266,7 @@ export default function AdminPage() {
         ? { ...item, attendanceStatus, noShowStreak: nextStreak }
         : item));
     } catch (error) {
-      setActionError(`تعذر تحديث حالة الحضور: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorAttendance")}: ${error.message}`);
     }
   };
 
@@ -164,7 +290,7 @@ export default function AdminPage() {
         ? { ...row, suspendedUntil:null, suspensionReason:"" }
         : row));
     } catch (error) {
-      setActionError(`تعذر فك التعليق: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorLiftSuspension")}: ${error.message}`);
     }
   };
 
@@ -173,11 +299,16 @@ export default function AdminPage() {
     setActionError("");
     try {
       let uploadedImage = form.image || "";
-      if (imageFile && storage) {
-        const imageRef = ref(storage, `opportunities/${user.uid}-${Date.now()}-${imageFile.name}`);
-        const snapshot = await uploadBytes(imageRef, imageFile, { contentType:imageFile.type });
-        uploadedImage = await getDownloadURL(snapshot.ref);
+      if (imageFile) {
+        if (storage) {
+          const imageRef = ref(storage, `opportunities/${user.uid}-${Date.now()}-${imageFile.name}`);
+          const snapshot = await uploadBytes(imageRef, imageFile, { contentType:imageFile.type });
+          uploadedImage = await getDownloadURL(snapshot.ref);
+        } else {
+          uploadedImage = await compressImageFile(imageFile, t);
+        }
       }
+      if (!uploadedImage) throw new Error(t("admin.messages.coverRequired"));
 
       const taggedVolunteers = (form.taggedVolunteerIds || []).map((uid) => {
         const member = volunteers.find((item) => item.uid === uid);
@@ -192,6 +323,7 @@ export default function AdminPage() {
 
       const record = {
         ...form,
+        location:[form.neighborhood, form.municipality, form.daira, form.wilaya].filter(Boolean).join("، ") || form.location,
         spots:Number(form.spots),
         image:uploadedImage || "/logo.jpg",
         description:form.description || "",
@@ -268,19 +400,19 @@ export default function AdminPage() {
       setImagePreview("");
       await writeAudit({ action:editingId ? "تعديل مبادرة" : "إضافة مبادرة", targetId:editingId || newRecord.title, targetName:newRecord.title, reason:"حفظ بيانات المبادرة من لوحة الإدارة" });
     } catch (error) {
-      setActionError(`تعذر حفظ الفرصة: ${error.message}`);
+      setActionError(`${t("admin.messages.opportunityError")}: ${error.message}`);
     }
   };
 
   const removeOpportunity = async (id) => {
-    if (!window.confirm("هل أنت متأكد من حذف فرصة التطوع؟")) return;
+    if (!window.confirm(t("ui.extra.admin.confirmDeleteOpportunity"))) return;
     setActionError("");
     try {
       if (firebaseEnabled) await deleteDoc(doc(db, "opportunities", id));
       setOpportunities((items) => items.filter((item) => item.id !== id));
       await writeAudit({ action:"حذف مبادرة", targetId:id, targetName:id, reason:"حذف المبادرة من لوحة الإدارة" });
     } catch (error) {
-      setActionError(`تعذر حذف الفرصة: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorDeleteOpportunity")}: ${error.message}`);
     }
   };
 
@@ -292,7 +424,7 @@ export default function AdminPage() {
       setOpportunities((items) => items.map((row) => row.id === item.id ? { ...row, isFull } : row));
       await writeAudit({ action:isFull ? "إغلاق مبادرة" : "فتح مبادرة", targetId:item.id, targetName:item.title || "", reason:"تغيير حالة التسجيل" });
     } catch (error) {
-      setActionError(`تعذر تحديث حالة التسجيل: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorUpdateRegistration")}: ${error.message}`);
     }
   };
 
@@ -304,12 +436,13 @@ export default function AdminPage() {
       setOpportunities((items) => items.map((row) => row.id === item.id ? { ...row, isHidden } : row));
       await writeAudit({ action:isHidden ? "إخفاء مبادرة" : "إظهار مبادرة", targetId:item.id, targetName:item.title || "", reason:"تغيير ظهور المبادرة" });
     } catch (error) {
-      setActionError(`تعذر تغيير ظهور الفرصة: ${error.message}`);
+      setActionError(`${t("ui.extra.adminMessages.errorChangeVisibility")}: ${error.message}`);
     }
   };
 
   const deleteVolunteer = async (item) => {
-    if (!window.confirm(`هل تريد حذف حساب ${item.name || ""} ${item.surname || ""} نهائياً من قاعدة البيانات؟`)) return;
+    const volunteerName = `${item.name || ""} ${item.surname || ""}`.trim();
+    if (!window.confirm(t("ui.extra.admin.confirmDeleteVolunteer").replace("{name}", volunteerName))) return;
     setActionError("");
     try {
       if (firebaseEnabled) {
@@ -322,22 +455,22 @@ export default function AdminPage() {
             headers:{ "Content-Type":"application/json", "Authorization":`Bearer ${token}` },
             body:JSON.stringify({ uid:item.uid }),
           });
-          if (!response.ok) throw new Error("تعذر حذف حساب Firebase Authentication. تم حذف ملف Firestore فقط.");
+          if (!response.ok) throw new Error(t("ui.admin.firebaseDeleteError"));
         } else {
-          setActionError("تم حذف ملف Firestore؛ يلزم إعداد دالة Cloud Function لحذف حساب Firebase Authentication كاملاً.");
+          setActionError(t("ui.admin.cloudFunctionWarning"));
         }
       }
       setVolunteers((items) => items.filter((row) => row.uid !== item.uid));
       await writeAudit({ action:"حذف حساب متطوع", targetId:item.uid, targetName:`${item.name || ""} ${item.surname || ""}`.trim(), reason:"حذف حساب المتطوع من لوحة الإدارة" });
     } catch (error) {
-      setActionError(`تعذر حذف الحساب: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorDeleteVolunteer")}: ${error.message}`);
     }
   };
 
   const adjustPoints = async (item, amount) => {
     const points = Number(amount);
     if (!Number.isInteger(points) || points === 0) {
-      setActionError("أدخل عدداً صحيحاً يختلف عن صفر.");
+      setActionError(t("ui.admin.integerError"));
       return;
     }
     setActionError("");
@@ -347,32 +480,32 @@ export default function AdminPage() {
         await runTransaction(db, async (transaction) => {
           const ref = doc(db, "users", item.uid);
           const snap = await transaction.get(ref);
-          if (!snap.exists()) throw new Error("ملف المتطوع غير موجود.");
+          if (!snap.exists()) throw new Error(t("ui.admin.profileMissing"));
           transaction.update(ref, { points: nextPoints, updatedAt: serverTimestamp() });
         });
       }
       setVolunteers((items) => items.map((row) => row.uid === item.uid ? { ...row, points: nextPoints } : row));
       await writeAudit({ action:"تعديل رصيد نقاط", targetId:item.uid, targetName:`${item.name || ""} ${item.surname || ""}`.trim(), reason:`المقدار: ${points}` });
     } catch (error) {
-      setActionError(`تعذر تعديل الرصيد: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorAdjustPoints")}: ${error.message}`);
     }
   };
 
   const resetMemberPassword = async (item) => {
     if (!firebaseEnabled) {
-      setActionError("استعادة كلمات المرور متاحة فقط عند تفعيل Firebase.");
+      setActionError(t("ui.admin.firebaseOnlyPasswordReset"));
       return;
     }
     if (!(user.email || "").toLowerCase().endsWith("@gmail.com") || user.email.toLower?.().toLowerCase() !== "mamobaby3@gmail.com") {
-      setActionError("هذه العملية مقيدة بحساب الأدمن المعتمد.");
+      setActionError(t("ui.admin.adminOnlyPasswordReset"));
       return;
     }
     try {
       await sendPasswordResetEmail(auth, item.email);
       setActionError("");
-      window.alert(`تم إرسال رابط استعادة كلمة المرور إلى ${item.email}`);
+      window.alert(`${t("ui.admin.resetEmailSent")} ${item.email}`);
     } catch (error) {
-      setActionError(`تعذر إرسال الاستعادة: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorPasswordReset")}: ${error.message}`);
     }
   };
 
@@ -380,14 +513,14 @@ export default function AdminPage() {
     event.preventDefault();
     const points = Number(awardAmount);
     if (!Number.isInteger(points) || points <= 0 || !awardReason.trim()) {
-      setActionError("أدخل عدداً صحيحاً موجباً للنقاط وسبب منحها.");
+      setActionError(t("ui.extra.admin.awardPointsValidation"));
       return;
     }
     setActionError("");
     try {
       const monthDate = new Date();
       const monthId = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}`;
-      const name = `${awardTarget.name || ""} ${awardTarget.surname || ""}`.trim() || "متطوع";
+      const name = `${awardTarget.name || ""} ${awardTarget.surname || ""}`.trim() || t("ui.admin.volunteerDefault");
       const currentPoints = Number(awardTarget.points ?? 0);
       if (firebaseEnabled) {
         const userRef = doc(db, "users", awardTarget.uid);
@@ -396,7 +529,7 @@ export default function AdminPage() {
         await runTransaction(db, async (transaction) => {
           const userSnap = await transaction.get(userRef);
           const scoreSnap = await transaction.get(scoreRef);
-          if (!userSnap.exists()) throw new Error("ملف المتطوع غير موجود.");
+          if (!userSnap.exists()) throw new Error(t("ui.admin.profileMissing"));
           transaction.set(userRef, { points:Number(userSnap.data().points ?? 0) + points, updatedAt:serverTimestamp() }, { merge:true });
           transaction.set(scoreRef, {
             uid:awardTarget.uid,
@@ -407,8 +540,8 @@ export default function AdminPage() {
           }, { merge:true });
           transaction.set(notificationRef, {
             recipientId:awardTarget.uid,
-            title:"تمت إضافة نقاط إلى رصيدك",
-            message:`حصلت على ${points} نقطة بسبب: ${awardReason.trim()}`,
+            title:t("ui.extra.admin.pointsAwardedNotification"),
+            message:`${t("ui.extra.admin.pointsEarned")} ${points} ${t("ui.extra.admin.pointsReason")}: ${awardReason.trim()}`,
             createdAt:serverTimestamp(),
           });
         });
@@ -421,7 +554,7 @@ export default function AdminPage() {
       setAwardReason("");
       await writeAudit({ action:"منح نقاط", targetId:awardTarget.uid, targetName:name, reason:awardReason.trim() || `${points} نقطة` });
     } catch (error) {
-      setActionError(`تعذر منح النقاط: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorAwardPoints")}: ${error.message}`);
     }
   };
 
@@ -436,12 +569,12 @@ export default function AdminPage() {
           const userRef = doc(db, "users", registration.userId);
           const registrationSnap = await transaction.get(registrationRef);
           const userSnap = await transaction.get(userRef);
-          if (!registrationSnap.exists()) throw new Error("سجل المشاركة غير موجود.");
+          if (!registrationSnap.exists()) throw new Error(t("ui.admin.participationMissing"));
           if (registrationSnap.data().confirmed) return;
           const userData = userSnap.exists() ? userSnap.data() : {};
           const volunteerName = `${userData.name || ""} ${userData.surname || ""}`.trim()
             || registration.name
-            || "متطوع مبادر";
+            || t("ui.admin.defaultVolunteerName");
           transaction.set(certificateRef, {
             id: certificateId,
             volunteerId: registration.userId,
@@ -462,10 +595,10 @@ export default function AdminPage() {
           }
         });
       }
-      window.alert("تم تأكيد المشاركة وإتاحة الشهادة الإلكترونية.");
+      window.alert(t("ui.extra.admin.certificateIssued"));
       await writeAudit({ action:"تأكيد مشاركة وإصدار شهادة", targetId:registration.userId || registration.id, targetName:registration.name || "", reason:registration.opportunityTitle || "مشاركة تطوعية" });
     } catch (error) {
-      setActionError(`تعذر تأكيد المشاركة: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorConfirmParticipation")}: ${error.message}`);
     }
   };
 
@@ -480,14 +613,14 @@ export default function AdminPage() {
   const exportOpportunityParticipants = (opportunity) => {
     const rows = registrations.filter((item) => item.opportunityId === opportunity.id);
     const columns = [
-      ["الاسم الكامل","name"],
-      ["رقم الهاتف","phone"],
-      ["البريد الإلكتروني","email"],
-      ["الولاية","wilaya"],
-      ["البلدية","municipality"],
-      ["الرقم التسلسلي","serialNumber"],
-      ["الرصيد","points"],
-      ["حالة الحضور","attendanceStatus"],
+      [t("ui.extra.admin.csvFullName"),"name"],
+      [t("ui.extra.admin.csvPhone"),"phone"],
+      [t("ui.extra.admin.csvEmail"),"email"],
+      [t("ui.extra.admin.csvWilaya"),"wilaya"],
+      [t("ui.extra.admin.csvMunicipality"),"municipality"],
+      [t("ui.extra.admin.csvSerial"),"serialNumber"],
+      [t("ui.extra.admin.csvBalance"),"points"],
+      [t("ui.extra.admin.csvAttendance"),"attendanceStatus"],
     ];
     const csv = [
       columns.map(([label]) => `"${label}"`).join(","),
@@ -507,11 +640,11 @@ export default function AdminPage() {
   const copySupervisorList = async (opportunity) => {
     const rows = registrations.filter((item) => item.opportunityId === opportunity.id);
     const text = [
-      `قائمة المشرف الميداني - ${opportunity.title}`,
-      `نقطة التجمع: ${opportunity.meetingPoint || "غير محدد"}`,
-      `المستلزمات: ${opportunity.supplies || "غير محدد"}`,
+      `${t("ui.extra.admin.supervisorList")} - ${opportunity.title}`,
+      `${t("ui.admin.meetingPoint")}: ${opportunity.meetingPoint || t("ui.admin.notSpecified")}`,
+      `${t("ui.admin.supplies")}: ${opportunity.supplies || t("ui.admin.notSpecified")}`,
       "",
-      ...rows.map((item, index) => `${index + 1}. ${item.name || "متطوع"} — ${item.phone || "بدون هاتف"} — ${item.attendanceStatus === "present" ? "حاضر" : item.attendanceStatus === "absent" ? "غائب" : "مسجل"}`),
+      ...rows.map((item, index) => `${index + 1}. ${item.name || t("ui.extra.admin.defaultVolunteer")} — ${item.phone || t("ui.admin.noPhone")} — ${item.attendanceStatus === "present" ? t("ui.admin.present") : item.attendanceStatus === "absent" ? t("ui.admin.absent") : t("ui.admin.registered")}`),
     ].join("\n");
     await navigator.clipboard.writeText(text);
     setActionError("");
@@ -520,15 +653,15 @@ export default function AdminPage() {
   const copyReminder = async (opportunity) => {
     const rows = registrations.filter((item) => item.opportunityId === opportunity.id);
     const text = [
-      `تذكير مبادرة: ${opportunity.title}`,
-      `التاريخ والوقت: ${opportunity.date}${opportunity.startTime ? ` - ${opportunity.startTime}` : ""}`,
-      `نقطة التجمع: ${opportunity.meetingPoint || "سيتم تأكيدها من المنسق"}`,
-      opportunity.meetingMapUrl ? `الموقع على الخريطة: ${opportunity.meetingMapUrl}` : "",
-      `المستلزمات: ${opportunity.supplies || "غير محدد"}`,
-      `منسق المبادرة: ${opportunity.coordinatorPhone || "غير محدد"}`,
+      `${t("ui.extra.admin.reminderTitle")}: ${opportunity.title}`,
+      `${t("ui.admin.dateTime")}: ${opportunity.date}${opportunity.startTime ? ` - ${opportunity.startTime}` : ""}`,
+      `${t("ui.admin.meetingPoint")}: ${opportunity.meetingPoint || t("ui.admin.confirmCoordinator")}`,
+      opportunity.meetingMapUrl ? `${t("ui.admin.mapLocation")}: ${opportunity.meetingMapUrl}` : "",
+      `${t("ui.admin.supplies")}: ${opportunity.supplies || t("ui.admin.notSpecified")}`,
+      `${t("ui.admin.coordinator")}: ${opportunity.coordinatorPhone || t("ui.admin.notSpecified")}`,
       "",
-      "المسجلون:",
-      ...rows.map((item, index) => `${index + 1}. ${item.name || "متطوع"} — ${item.phone || "بدون رقم"}`),
+      `${t("ui.extra.admin.registrants")}:`,
+      ...rows.map((item, index) => `${index + 1}. ${item.name || t("ui.extra.admin.defaultVolunteer")} — ${item.phone || t("ui.admin.noNumber")}`),
     ].filter(Boolean).join("\n");
     await navigator.clipboard.writeText(text);
   };
@@ -536,8 +669,11 @@ export default function AdminPage() {
   const rankedVolunteers = useMemo(() => {
     const selected = opportunities.find((item) => item.id === selectedOpportunityId);
     const location = selected?.location || "";
+    const registeredIds = new Set(registrations
+      .filter((item) => item.opportunityId === selectedOpportunityId && item.registrationStatus !== "rejected")
+      .map((item) => item.userId));
     return [...volunteers]
-      .filter((item) => !item.suspendedUntil)
+      .filter((item) => !item.suspendedUntil && registeredIds.has(item.uid))
       .sort((left, right) => {
         const leftMunicipality = `${left.wilaya || ""}${left.municipality || ""}`.includes(location) ? 3 : 0;
         const rightMunicipality = `${right.wilaya || ""}${right.municipality || ""}`.includes(location) ? 3 : 0;
@@ -549,95 +685,233 @@ export default function AdminPage() {
       .slice(0, Number(teamSize) || 20);
   }, [volunteers, registrations, opportunities, selectedOpportunityId, teamSize]);
 
-  const approveSuggestion = async (suggestion) => {
+  const reviewSuggestion = async (suggestion, status) => {
     setActionError("");
     try {
+      let reviewedStatus = status;
       if (firebaseEnabled) {
-        await updateDoc(doc(db, "suggestions", suggestion.id), {
-          status:"approved",
-          approvedAt:serverTimestamp(),
-          approvedBy:user.uid,
+        reviewedStatus = await runTransaction(db, async (transaction) => {
+          const suggestionRef = doc(db, "suggestions", suggestion.id);
+          const suggestionSnap = await transaction.get(suggestionRef);
+          if (!suggestionSnap.exists()) throw new Error(t("ui.dashboard.suggestionMissing"));
+          const currentStatus = suggestionSnap.data().status;
+          if (currentStatus && currentStatus !== "pending") return currentStatus;
+          transaction.update(suggestionRef, {
+            status,
+            reviewedAt:serverTimestamp(),
+            reviewedBy:user.uid,
+          });
+          return status;
         });
       }
-      setSuggestions((items) => items.map((item) => item.id === suggestion.id ? {...item, status:"approved"} : item));
+      setSuggestions((items) => items.map((item) => item.id === suggestion.id ? {...item, status:reviewedStatus} : item));
     } catch (error) {
-      setActionError(`تعذر اعتماد الاقتراح: ${error.message}`);
+      const messageKey = status === "approved" ? "errorApproveSuggestion" : "errorRejectSuggestion";
+      setActionError(`${t(`ui.extra.admin.${messageKey}`)}: ${error.message}`);
     }
   };
 
-  const rejectSuggestion = async (suggestion) => {
+  const approveSuggestion = (suggestion) => reviewSuggestion(suggestion, "approved");
+  const rejectSuggestion = (suggestion) => reviewSuggestion(suggestion, "rejected");
+
+  const reviewRegistration = async (registration, status) => {
     setActionError("");
     try {
-      if (firebaseEnabled) await updateDoc(doc(db, "suggestions", suggestion.id), { status:"rejected", rejectedAt:serverTimestamp() });
-      setSuggestions((items) => items.map((item) => item.id === suggestion.id ? {...item, status:"rejected"} : item));
+      if (firebaseEnabled) {
+        await updateDoc(doc(db, "registrations", registration.id), {
+          registrationStatus:status,
+          reviewedAt:serverTimestamp(),
+          reviewedBy:user.uid,
+        });
+      }
+      setRegistrations((items) => items.map((item) => item.id === registration.id
+        ? { ...item, registrationStatus:status }
+        : item));
+      await writeAudit({
+        action:status === "accepted" ? "قبول تسجيل تطوع" : "رفض تسجيل تطوع",
+        targetId:registration.userId || registration.id,
+        targetName:registration.name || "",
+        reason:registration.opportunityTitle || "",
+      });
     } catch (error) {
-      setActionError(`تعذر رفض الاقتراح: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorUpdateRegistration")}: ${error.message}`);
+    }
+  };
+
+  const saveCompletedInitiative = async (event) => {
+    event.preventDefault();
+    setActionError("");
+    try {
+      if (!completedForm.title.trim() || !completedForm.location.trim() || completedImages.length === 0) {
+        throw new Error(t("admin.messages.completedRequired"));
+      }
+      const taggedVolunteers = completedForm.taggedVolunteerIds.map((uid) => {
+        const member = volunteers.find((item) => item.uid === uid);
+        return {
+          uid,
+          name:`${member?.name || ""} ${member?.surname || ""}`.trim(),
+          serialNumber:member?.serialNumber || "",
+        };
+      });
+      const record = {
+        ...completedForm,
+        title:completedForm.title.trim(),
+        description:completedForm.description.trim(),
+        achievementReport:completedForm.achievementReport.trim(),
+        location:completedForm.location.trim(),
+        images:completedImages,
+        taggedVolunteers,
+        createdBy:user.uid,
+        createdAt:serverTimestamp(),
+      };
+      const completedId = firebaseEnabled
+        ? (await addDoc(collection(db, "completedInitiatives"), record)).id
+        : String(Date.now());
+      setCompletedInitiatives((items) => [{ id:completedId, ...record }, ...items]);
+      await writeAudit({ action:"توثيق مبادرة منجزة", targetName:record.title, reason:record.location });
+      setCompletedForm({ title:"", description:"", achievementReport:"", location:"", category:"", date:"", time:"", taggedVolunteerIds:[] });
+      setCompletedImages([]);
+      setCompletedFormOpen(false);
+    } catch (error) {
+      setActionError(`${t("admin.messages.completedError")}: ${error.message}`);
     }
   };
 
   const reviewChallenge = async (submission, status) => {
+    if (submission.status && submission.status !== "pending") return;
     setActionError("");
     try {
+      let reviewResult = { status, pointsAwarded:0, updated:true };
       if (firebaseEnabled) {
-        await updateDoc(doc(db, "challengeSubmissions", submission.id), {
-          status,
-          reviewedAt: serverTimestamp(),
-          reviewedBy: user.uid,
+        reviewResult = await runTransaction(db, async (transaction) => {
+          const submissionRef = doc(db, "challengeSubmissions", submission.id);
+          const submissionSnap = await transaction.get(submissionRef);
+          if (!submissionSnap.exists()) throw new Error(t("ui.dashboard.suggestionMissing"));
+          const current = submissionSnap.data();
+          if (current.status && current.status !== "pending") {
+            return { status:current.status, pointsAwarded:0, updated:false };
+          }
+
+          const publicChallengeRef = current.publicChallengeId
+            ? doc(db, "weeklyChallenges", current.publicChallengeId)
+            : null;
+          const userRef = status === "approved" ? doc(db, "users", current.userId) : null;
+          const publicChallengeSnap = publicChallengeRef ? await transaction.get(publicChallengeRef) : null;
+          const userSnap = userRef ? await transaction.get(userRef) : null;
+          const pointsAwarded = status === "approved" ? Number(current.points || 10) : 0;
+
+          if (status === "approved" && !userSnap?.exists()) {
+            throw new Error(t("ui.admin.profileMissing"));
+          }
+
+          const review = {
+            status,
+            reviewedAt:serverTimestamp(),
+            reviewedBy:user.uid,
+          };
+          transaction.update(submissionRef, review);
+          if (publicChallengeRef && publicChallengeSnap?.exists()) {
+            transaction.update(publicChallengeRef, review);
+          }
+          if (userRef && userSnap) {
+            transaction.update(userRef, {
+              points:Number(userSnap.data().points || 0) + pointsAwarded,
+              updatedAt:serverTimestamp(),
+            });
+          }
+          return { status, pointsAwarded, updated:true };
         });
-        if (status === "approved") {
-          await adjustPoints({ uid:submission.userId, points:submission.currentPoints || 0 }, Number(submission.points || 10));
-        }
       }
-      setChallenges((items) => items.map((item) => item.id === submission.id ? { ...item, status } : item));
-      await writeAudit({
-        action: status === "approved" ? "اعتماد تحدي سريع" : "رفض تحدي سريع",
-        targetId: submission.userId || "",
-        targetName: submission.userName || "",
-        reason: status,
-      });
+      setChallenges((items) => items.map((item) => item.id === submission.id ? { ...item, status:reviewResult.status } : item));
+      if (reviewResult.pointsAwarded > 0) {
+        setVolunteers((items) => items.map((item) => item.uid === submission.userId
+          ? { ...item, points:Number(item.points || 0) + reviewResult.pointsAwarded }
+          : item));
+      }
+      if (reviewResult.updated) {
+        await writeAudit({
+          action: status === "approved" ? "اعتماد تحدي سريع" : "رفض تحدي سريع",
+          targetId: submission.userId || "",
+          targetName: submission.userName || "",
+          reason: status,
+        });
+      }
     } catch (error) {
-      setActionError(`تعذر مراجعة التحدي: ${error.message}`);
+      setActionError(`${t("ui.extra.admin.errorReviewChallenge")}: ${error.message}`);
     }
   };
 
-  if (!user) return <main className="admin-denied"><h1>يرجى تسجيل الدخول أولاً</h1><Link href="/">العودة للرئيسية</Link></main>;
-  if (!isAdmin) return <main className="admin-denied"><h1>صلاحية الأدمن مطلوبة</h1><Link href="/">العودة للرئيسية</Link></main>;
+  if (!user) return <main className="admin-denied"><h1>{t("ui.admin.loginRequired")}</h1><Link href="/">{t("ui.admin.home")}</Link></main>;
+  if (!isAdmin) return <main className="admin-denied"><h1>{t("ui.admin.adminRequired")}</h1><Link href="/">{t("ui.admin.home")}</Link></main>;
 
   return (
-    <main className="admin-page" dir="rtl">
+    <main className="admin-page" dir={language === "ar" ? "rtl" : "ltr"}>
       <aside className="admin-sidebar">
         <Image src="/logo.jpg" alt="Rise & Lead" width={70} height={70} />
-        <nav><Link href="/" className="active"><ArrowLeft size={18} />لوحة الإدارة</Link><Link href="/">الصفحة الرئيسية</Link></nav>
+        <nav><Link href="/" className="active"><ArrowLeft size={18} />{t("ui.admin.dashboard")}</Link><Link href="/">{t("ui.admin.homePage")}</Link></nav>
       </aside>
       <section className="admin-content">
-        <header className="admin-header"><div><span>لوحة التحكم</span><h1>مرحباً، {profile?.name || "الأدمن"}</h1></div>
-          <button className="icon-button theme-toggle" onClick={toggleTheme} aria-label={theme === "dark" ? "تفعيل الوضع الفاتح" : "تفعيل الوضع الليلي"}>
+        <header className="admin-header"><div><span>{t("ui.admin.controlPanel")}</span><h1>{t("ui.admin.welcome")} {profile?.name || t("ui.admin.adminName")}</h1></div>
+          <LanguagePicker compact />
+          <button className="icon-button theme-toggle" onClick={toggleTheme} aria-label={theme === "dark" ? t("ui.admin.lightMode") : t("ui.admin.darkMode")}>
             {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
           </button>
         </header>
         {actionError && <p className="admin-error" role="alert">{actionError}</p>}
-        <div className="admin-section-head"><h2>إدارة فرص التطوع</h2><button className="primary-admin" onClick={() => {
-          setEditingId(null);
-          setActionError("");
-          setForm({ title:"", category:"بيئة", location:"", date:"", spots:"20", image:"", meetingPoint:"", meetingMapUrl:"", supplies:"", coordinatorPhone:"", startTime:"", description:"", achievementReport:"", taggedVolunteerIds:[], isFull:false });
-          setImageFile(null);
-          setImagePreview("");
-          setFormOpen(true);
-        }}><Plus size={18} />إضافة فرصة</button></div>
+        {!section ? (
+          <div className="admin-hub-grid">
+            {[
+              ["opportunities", t("ui.admin.addOpportunity"), t("ui.admin.createOpportunities"), <Plus key="icon" />],
+              ["volunteers", t("ui.admin.volunteers"), t("ui.admin.volunteerTools"), <Users key="icon" />],
+              ["suggestions", t("ui.admin.suggestions"), t("ui.admin.suggestionTools"), <Lightbulb key="icon" />],
+              ["registrations", t("ui.admin.registrations"), t("ui.admin.registrationTools"), <ClipboardList key="icon" />],
+              ["team", t("ui.admin.team"), t("ui.admin.teamTools"), <UserRound key="icon" />],
+              ["challenges", t("ui.admin.challenges"), t("ui.admin.challengeTools"), <Lightbulb key="icon" />],
+              ["audit", t("ui.admin.audit"), t("ui.admin.auditTools"), <ShieldCheck key="icon" />],
+            ].map(([id, title, description, icon]) => (
+              <button type="button" className="admin-hub-card" key={id} onClick={() => {
+                navigateSection(id);
+              }}>
+                <span>{icon}</span><strong>{title}</strong><small>{description}</small><ArrowLeft size={17} />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="admin-section-toolbar">
+            <button type="button" className="export-button" onClick={() => navigateSection("")}><ArrowLeft size={17} />{t("ui.admin.back")}</button>
+            <h2>{section === "opportunities" ? t("admin.opportunitySectionTitle") : t(`ui.extra.admin.section${section[0].toUpperCase()}${section.slice(1)}`)}</h2>
+          </div>
+        )}
+        {section === "opportunities" && <>
+        <div className="admin-section-head"><h2>{t("admin.opportunityModesTitle")}</h2></div>
+        <p className="admin-section-description">{t("admin.opportunityModesDescription")}</p>
+        <div className="admin-hub-grid opportunity-mode-grid">
+          <button type="button" className="admin-hub-card" onClick={openOpportunityForm}>
+            <span><Plus size={20} /></span><strong>{t("admin.addInitiative")}</strong><small>{t("admin.addInitiativeDescription")}</small><ArrowLeft size={17} />
+          </button>
+          <button type="button" className="admin-hub-card" onClick={() => { setActionError(""); setCompletedFormOpen(true); }}>
+            <span><Lightbulb size={20} /></span><strong>{t("admin.publishInitiative")}</strong><small>{t("admin.publishInitiativeDescription")}</small><ArrowLeft size={17} />
+          </button>
+        </div>
+        <div className="admin-section-head"><h2>{t("admin.manageOpportunities")}</h2></div>
         <div className="admin-table opportunities-table">
-          <div className="table-row table-head"><b>الفرصة</b><b>الموقع</b><b>التاريخ</b><b>الحالة</b><b>إجراءات</b></div>
+          <div className="table-row table-head"><b>{t("admin.table.opportunity")}</b><b>{t("admin.table.location")}</b><b>{t("admin.table.date")}</b><b>{t("admin.table.status")}</b><b>{t("admin.table.actions")}</b></div>
           {opportunities.map((item) => (
             <div className="table-row" key={item.id}>
               <span>{item.title}</span><span>{item.location}</span><span>{item.date}</span>
-              <span className={item.isHidden ? "status hidden-status" : item.isFull ? "status closed" : "status"}>{item.isHidden ? "مخفية" : item.isFull ? "مغلقة" : "مفتوحة"}</span>
+              <span className={item.isHidden ? "status hidden-status" : item.isFull ? "status closed" : "status"}>{item.isHidden ? t("admin.statuses.hidden") : item.isFull ? t("admin.statuses.closed") : t("admin.statuses.open")}</span>
               <span className="table-actions">
                 <button onClick={() => {
                   setEditingId(item.id);
                   setActionError("");
                   setForm({
                     title:item.title || "",
-                    category:item.category || "بيئة",
+                    category:item.category || t("ui.opportunity.categoryEnvironment"),
                     location:item.location || "",
+                    wilaya:item.wilaya || "",
+                    daira:item.daira || "",
+                    municipality:item.municipality || "",
+                    neighborhood:item.neighborhood || "",
                     date:item.date || "",
                     spots:String(item.spots ?? 20),
                     image:item.image || "",
@@ -654,157 +928,225 @@ export default function AdminPage() {
                   setImageFile(null);
                   setImagePreview(item.image && item.image !== "/logo.jpg" ? item.image : "");
                   setFormOpen(true);
-                }}>تعديل</button>
-                <button onClick={() => toggleFull(item)}>{item.isFull ? "فتح التسجيل" : "إغلاق التسجيل"}</button>
-                <button className="visibility-action" onClick={() => toggleHidden(item)} aria-label={item.isHidden ? "إظهار الفرصة" : "إخفاء الفرصة"}>
-                  {item.isHidden ? <Eye size={16} /> : <EyeOff size={16} />}{item.isHidden ? "إظهار" : "إخفاء"}
+                }}>{t("admin.opportunityActions.edit")}</button>
+                <button onClick={() => toggleFull(item)}>{item.isFull ? t("admin.opportunityActions.openRegistration") : t("admin.opportunityActions.closeRegistration")}</button>
+                <button className="visibility-action" onClick={() => toggleHidden(item)} aria-label={item.isHidden ? t("admin.opportunityActions.show") : t("admin.opportunityActions.hide")}>
+                  {item.isHidden ? <Eye size={16} /> : <EyeOff size={16} />}{item.isHidden ? t("admin.opportunityActions.show") : t("admin.opportunityActions.hide")}
                 </button>
-                <button className="delete-action" onClick={() => removeOpportunity(item.id)} aria-label="حذف"><Trash2 size={16} /></button>
-                <button onClick={() => exportOpportunityParticipants(item)}>تصدير المشاركين</button>
-                <button onClick={() => copySupervisorList(item)}>نسخ للمشرف</button>
-                <button onClick={() => copyReminder(item)}>نسخ تذكير 24س</button>
+                <button className="delete-action" onClick={() => removeOpportunity(item.id)} aria-label={t("admin.opportunityActions.delete")}><Trash2 size={16} /></button>
+                <button onClick={() => exportOpportunityParticipants(item)}>{t("admin.opportunityActions.exportParticipants")}</button>
+                <button onClick={() => copySupervisorList(item)}>{t("admin.opportunityActions.copySupervisor")}</button>
+                <button onClick={() => copyReminder(item)}>{t("admin.opportunityActions.copyReminder")}</button>
               </span>
             </div>
           ))}
         </div>
+        </>}
 
-        <div className="admin-section-head volunteers-head"><h2>إدارة المتطوعين</h2><button className="export-button" onClick={exportCsv}><Download size={18} />تصدير CSV</button></div>
-        <div className="admin-filters" dir="rtl">
-          <label><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="بحث بالاسم أو البريد..." /></label>
-          <select value={wilayaFilter} onChange={(e) => setWilayaFilter(e.target.value)}><option value="">جميع الولايات</option>{[...new Set(volunteers.map((item) => item.wilaya).filter(Boolean))].map((item) => <option key={item}>{item}</option>)}</select>
+        {section === "volunteers" && <>
+        <div className="admin-section-head volunteers-head"><h2>{t("ui.admin.volunteers")}</h2><button className="export-button" onClick={exportCsv}><Download size={18} />{t("ui.admin.exportCsv")}</button></div>
+        <div className="admin-filters" dir={language === "ar" ? "rtl" : "ltr"}>
+          <label><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("ui.admin.searchVolunteers")} /></label>
+          <select value={wilayaFilter} onChange={(e) => setWilayaFilter(e.target.value)}><option value="">{t("ui.admin.allWilayas")}</option>{[...new Set(volunteers.map((item) => item.wilaya).filter(Boolean))].map((item) => <option key={item}>{item}</option>)}</select>
         </div>
         <div className="admin-table volunteer-table">
-          <div className="table-row table-head"><b>المتطوع</b><b>البريد</b><b>الميلاد</b><b>الولاية</b><b>البلدية</b><b>الدائرة</b><b>النقاط</b><b>الموافقة</b><b>إجراءات</b></div>
+          <div className="table-row table-head"><b>{t("ui.admin.volunteer")}</b><b>{t("ui.admin.email")}</b><b>{t("ui.admin.birth")}</b><b>{t("ui.admin.wilaya")}</b><b>{t("ui.admin.municipality")}</b><b>{t("ui.admin.daira")}</b><b>{t("ui.admin.points")}</b><b>{t("ui.admin.consent")}</b><b>{t("ui.admin.actions")}</b></div>
           {filtered.map((item) => (
             <div className="table-row" key={item.uid}>
-              <span>{item.name} {item.surname}</span><span>{item.email}</span><span>{item.birth}</span><span>{item.wilaya}</span><span>{item.municipality}</span><span>{item.daira}</span><span>{item.points ?? 0}</span><span>{item.acceptedTerms ? "نعم" : "لا"}</span>
+              <span>{item.name} {item.surname}</span><span>{item.email}</span><span>{item.birth}</span><span>{item.wilaya}</span><span>{item.municipality}</span><span>{item.daira}</span><span>{item.points ?? 0}</span><span>{item.acceptedTerms ? t("ui.admin.yes") : t("ui.admin.no")}</span>
               <span className="table-actions">
-                <button className="award-action" onClick={() => { setAwardTarget(item); setActionError(""); }}>منح نقاط</button>
+                <button className="award-action" onClick={() => { setAwardTarget(item); setActionError(""); }}>{t("ui.admin.awardPoints")}</button>
                 <button onClick={() => {
-                  const amount = window.prompt("أدخل مقدار الخصم (مثال: -10 أو 10):", "-10");
+                  const amount = window.prompt(t("ui.admin.discountPrompt"), "-10");
                   if (amount !== null) adjustPoints(item, amount);
-                }}>تعديل الرصيد</button>
-                <button onClick={() => resetMemberPassword(item)}>استعادة كلمة المرور</button>
+                }}>{t("ui.admin.adjustBalance")}</button>
+                <button onClick={() => resetMemberPassword(item)}>{t("ui.admin.resetPassword")}</button>
                 {item.suspendedUntil
-                  ? <button className="award-action" onClick={() => liftSuspension(item)}>فك التعليق</button>
+                  ? <button className="award-action" onClick={() => liftSuspension(item)}>{t("ui.admin.liftSuspension")}</button>
                   : null}
-                <button className="delete-action" onClick={() => deleteVolunteer(item)} aria-label="حذف الحساب"><Trash2 size={16} /></button>
+                <button className="delete-action" onClick={() => deleteVolunteer(item)} aria-label={t("ui.admin.deleteAccount")}><Trash2 size={16} /></button>
               </span>
             </div>
           ))}
         </div>
+        </>}
 
-        <div className="admin-section-head registrations-head"><h2>اقتراحات المبادرات والتأييدات</h2></div>
-        <div className="admin-table registrations-table">
-          <div className="table-row table-head"><b>الاقتراح</b><b>المقترح</b><b>التأييدات</b><b>الحالة</b><b>الإجراء</b></div>
+        {section === "suggestions" && <>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.suggestionHeading")}</h2></div>
+        <div className="admin-suggestion-grid">
           {suggestions.map((item) => (
-            <div className="table-row" key={item.id}>
-              <span>{item.title}</span>
-              <span>{item.authorName || "متطوع"}</span>
-              <span>{item.votes || 0}</span>
-              <span>{item.status === "approved" ? "معتمد" : item.status === "rejected" ? "مرفوض" : "بانتظار الاعتماد"}</span>
-              <span className="table-actions">
-                {item.status !== "approved" && <button onClick={() => approveSuggestion(item)}>اعتماد</button>}
-                {item.status !== "rejected" && <button onClick={() => rejectSuggestion(item)}>رفض</button>}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="admin-section-head registrations-head"><h2>تسجيلات التطوع</h2></div>
-        <div className="admin-table registrations-table">
-          <div className="table-row table-head"><b>المبادرة</b><b>المتطوع</b><b>البريد</b><b>الولاية</b><b>البلدية</b><b>التاريخ</b><b>الشهادة</b></div>
-          {registrations.map((item) => (
-            <div className="table-row" key={item.id}>
-              <span>{item.opportunityTitle}</span>
-              <span>{item.name || "متطوع مسجل"}</span>
-              <span>{item.email}</span>
-              <span>{item.wilaya || "—"}</span>
-              <span>{item.municipality || "—"}</span>
-              <span>{typeof item.registeredAt?.toDate === "function" ? item.registeredAt.toDate().toLocaleDateString("ar-DZ") : (item.registeredAt || "—")}</span>
-              <span className="table-actions">
-                <button onClick={() => confirmParticipation(item)}>{item.confirmed ? "مؤكدة" : "تأكيد المشاركة"}</button>
-                <button onClick={() => markAttendance(item, "present")}>حاضر</button>
-                <button onClick={() => markAttendance(item, "absent")}>غائب</button>
-                <button onClick={() => markAttendance(item, "excused")}>اعتذار</button>
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="admin-section-head registrations-head"><h2>اختيار فريق مبادرة وترتيب جاهزية المتطوعين</h2></div>
-        <div className="admin-team-toolbar">
-          <select value={selectedOpportunityId} onChange={(event) => setSelectedOpportunityId(event.target.value)}>
-            <option value="">اختر مبادرة</option>
-            {opportunities.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-          </select>
-          <select value={teamSize} onChange={(event) => setTeamSize(event.target.value)}>
-            <option value="20">أفضل 20 متطوعاً جاهزاً</option>
-            <option value="10">أفضل 10 متطوعين</option>
-            <option value="30">أفضل 30 متطوعاً</option>
-          </select>
-        </div>
-        <div className="admin-team-list">
-          {rankedVolunteers.map((item, index) => (
-            <article key={item.uid}>
-              <b>{index + 1}</b>
-              <span>{item.name} {item.surname}</span>
-              <span>{item.wilaya || "—"} / {item.municipality || "—"}</span>
-              <span>{item.points ?? 0} نقطة</span>
-              <span>{registrations.filter((row) => row.userId === item.uid).length} مشاركة</span>
+            <article className="admin-suggestion-card" key={item.id}>
+              <div className="suggestion-author">
+                {item.authorPhoto ? <Image src={item.authorPhoto} alt="" width={42} height={42} unoptimized /> : <span>{item.authorName?.[0] || t("ui.extra.opportunity.volunteerInitial")}</span>}
+                <div><strong>{item.authorName || t("ui.admin.volunteerDefault")}</strong><small>{item.authorWilaya || t("ui.admin.unknownWilaya")}</small></div>
+              </div>
+              <h3>{item.title}</h3>
+              <p>{item.votes || 0} {t("ui.dashboard.support")} · {item.status === "approved" ? t("ui.admin.approved") : item.status === "rejected" ? t("ui.admin.rejected") : t("ui.admin.pendingApproval")}</p>
+              <div className="table-actions">
+                {(!item.status || item.status === "pending") && <>
+                  <button onClick={() => approveSuggestion(item)}>{t("ui.admin.approve")}</button>
+                  <button onClick={() => rejectSuggestion(item)}>{t("ui.admin.reject")}</button>
+                </>}
+              </div>
             </article>
           ))}
         </div>
 
-        <div className="admin-section-head registrations-head"><h2>التحديات السريعة وإثباتات الإنجاز</h2></div>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.completedInitiatives")}</h2></div>
+        <div className="completed-initiative-grid">
+          {completedInitiatives.map((item) => (
+            <article className="completed-initiative-card" key={item.id}>
+              {item.images?.[0] && <Image src={item.images[0]} alt={item.title} width={280} height={170} unoptimized />}
+              <div><strong>{item.title}</strong><p>{item.location} · {item.category} · {item.date} {item.time}</p><p>{item.achievementReport}</p></div>
+            </article>
+          ))}
+          {completedInitiatives.length === 0 && <p className="empty-section">{t("ui.admin.noneCompleted")}</p>}
+        </div>
+        </>}
+
+        {section === "registrations" && <>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.registrationRequests")}</h2></div>
         <div className="admin-table registrations-table">
-          <div className="table-row table-head"><b>المتطوع</b><b>التحدي</b><b>الإثبات</b><b>الحالة</b><b>الإجراء</b></div>
-          {challenges.map((item) => (
+          <div className="table-row table-head"><b>{t("ui.admin.opportunity")}</b><b>{t("ui.admin.volunteer")}</b><b>{t("ui.admin.email")}</b><b>{t("ui.admin.wilaya")}</b><b>{t("ui.admin.municipality")}</b><b>{t("ui.admin.date")}</b><b>{t("ui.admin.certificate")}</b></div>
+          {registrations.map((item) => (
             <div className="table-row" key={item.id}>
-              <span>{item.userName || "متطوع"}</span>
-              <span>{item.challengeTitle || "تحدي سريع"}</span>
-              <span>{item.proofUrl ? <a href={item.proofUrl} target="_blank" rel="noreferrer">عرض الإثبات</a> : item.proofText || "—"}</span>
-              <span>{item.status || "pending"}</span>
+              <span>{item.opportunityTitle}</span>
+              <span>{item.name || t("ui.admin.registeredVolunteer")}</span>
+              <span>{item.email}</span>
+              <span>{item.wilaya || "—"}</span>
+              <span>{item.municipality || "—"}</span>
+              <span>{typeof item.registeredAt?.toDate === "function" ? item.registeredAt.toDate().toLocaleDateString(`${language}-DZ`) : (item.registeredAt || "—")}</span>
               <span className="table-actions">
-                <button onClick={() => reviewChallenge(item, "approved")}>اعتماد ومنح النقاط</button>
-                <button onClick={() => reviewChallenge(item, "rejected")}>رفض</button>
+                {item.registrationStatus !== "accepted" && item.registrationStatus !== "rejected" && <>
+                  <button onClick={() => reviewRegistration(item, "accepted")}>{t("ui.admin.accept")}</button>
+                  <button onClick={() => reviewRegistration(item, "rejected")}>{t("ui.admin.reject")}</button>
+                </>}
+                <span className={`status ${item.registrationStatus === "rejected" ? "closed" : ""}`}>
+                  {item.registrationStatus === "accepted" ? t("ui.admin.accepted") : item.registrationStatus === "rejected" ? t("ui.admin.rejected") : t("ui.admin.pendingReview")}
+                </span>
+                <button onClick={() => confirmParticipation(item)}>{item.confirmed ? t("ui.admin.confirmed") : t("ui.admin.confirmParticipation")}</button>
+                <button onClick={() => markAttendance(item, "present")}>{t("ui.admin.present")}</button>
+                <button onClick={() => markAttendance(item, "absent")}>{t("ui.admin.absent")}</button>
+                <button onClick={() => markAttendance(item, "excused")}>{t("ui.admin.excused")}</button>
               </span>
             </div>
           ))}
         </div>
+        </>}
 
-        <div className="admin-section-head registrations-head"><h2>سجل التدقيق الإداري</h2></div>
+        {section === "team" && <>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.chooseTeam")}</h2></div>
+        <div className="admin-team-toolbar" dir={language === "ar" ? "rtl" : "ltr"}>
+          <select value={selectedOpportunityId} onChange={(event) => {
+            setSelectedOpportunityId(event.target.value);
+            setSelectedTeamIds([]);
+          }}>
+            <option value="">{t("ui.admin.chooseInitiative")}</option>
+            {opportunities.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+          <select value={teamSize} onChange={(event) => setTeamSize(event.target.value)}>
+            <option value="20">{t("ui.admin.best20")}</option>
+            <option value="10">{t("ui.admin.best10")}</option>
+            <option value="30">{t("ui.admin.best30")}</option>
+          </select>
+        </div>
+        <div className="admin-team-list">
+          {rankedVolunteers.map((item, index) => (
+            <article key={item.uid} className={selectedTeamIds.includes(item.uid) ? "team-member-selected" : ""} onClick={() => setSelectedTeamIds((ids) => ids.includes(item.uid) ? ids.filter((id) => id !== item.uid) : [...ids, item.uid])}>
+              <b>{index + 1}</b>
+              <span>{item.name} {item.surname}</span>
+              <span>{item.wilaya || "—"} / {item.municipality || "—"}</span>
+              <span>{item.points ?? 0} {t("ui.admin.pointsUnit")}</span>
+              <span>{registrations.filter((row) => row.userId === item.uid).length} {t("ui.admin.participationUnit")}</span>
+              <input aria-label={`${t("ui.admin.select")} ${item.name || t("ui.admin.volunteer")}`} type="checkbox" checked={selectedTeamIds.includes(item.uid)} onChange={() => {}} />
+            </article>
+          ))}
+          {selectedOpportunityId && rankedVolunteers.length === 0 && <p className="empty-section">{t("ui.admin.noRegisteredVolunteers")}</p>}
+        </div>
+        <button type="button" className="primary-admin save-team-button" disabled={!selectedOpportunityId || selectedTeamIds.length === 0} onClick={async () => {
+          try {
+            const team = { opportunityId:selectedOpportunityId, memberIds:selectedTeamIds, updatedAt:serverTimestamp(), updatedBy:user.uid };
+            if (firebaseEnabled) await setDoc(doc(db, "teams", selectedOpportunityId), team, { merge:true });
+            await writeAudit({ action:"حفظ فريق مبادرة", targetId:selectedOpportunityId, targetName:opportunities.find((item) => item.id === selectedOpportunityId)?.title || "", reason:`عدد الأعضاء: ${selectedTeamIds.length}` });
+            setActionError("");
+          } catch (error) {
+            setActionError(`${t("ui.extra.admin.errorTeam")}: ${error.message}`);
+          }
+        }}>{t("ui.admin.saveTeam")} ({selectedTeamIds.length})</button>
+        </>}
+
+        {section === "challenges" && <>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.challengeEvidence")}</h2></div>
+        <div className="admin-table registrations-table">
+          <div className="table-row table-head"><b>{t("ui.admin.volunteer")}</b><b>{t("ui.admin.challenge")}</b><b>{t("ui.admin.proof")}</b><b>{t("ui.admin.status")}</b><b>{t("ui.admin.action")}</b></div>
+          {challenges.map((item) => (
+            <div className="table-row" key={item.id}>
+              <span>{item.userName || t("ui.admin.volunteerDefault")}</span>
+              <span>{item.challengeTitle || t("ui.admin.quickChallenge")}</span>
+              <span>{item.proofUrl ? <a href={item.proofUrl} target="_blank" rel="noreferrer">{t("ui.admin.viewProof")}</a> : item.proofText || "—"}</span>
+              <span>{item.status === "approved" ? t("ui.admin.approved") : item.status === "rejected" ? t("ui.admin.rejected") : t("ui.admin.pendingReview")}</span>
+              <span className="table-actions">
+                {(!item.status || item.status === "pending") && <>
+                  <button onClick={() => reviewChallenge(item, "approved")}>{t("ui.admin.approveAwardPoints")}</button>
+                  <button onClick={() => reviewChallenge(item, "rejected")}>{t("ui.admin.reject")}</button>
+                </>}
+              </span>
+            </div>
+          ))}
+        </div>
+        </>}
+
+        {section === "audit" && <>
+        <div className="admin-section-head registrations-head"><h2>{t("ui.admin.auditLog")}</h2></div>
         <div className="admin-filters">
-          <label><Search size={17} /><input value={auditQuery} onChange={(event) => setAuditQuery(event.target.value)} placeholder="بحث في السجل والإجراءات والأعضاء..." /></label>
+          <label><Search size={17} /><input value={auditQuery} onChange={(event) => setAuditQuery(event.target.value)} placeholder={t("ui.admin.searchAudit")} /></label>
         </div>
         <div className="admin-table audit-table">
-          <div className="table-row table-head"><b>الوقت</b><b>الأدمن</b><b>الإجراء</b><b>العضو المعني</b><b>السبب</b></div>
+          <div className="table-row table-head"><b>{t("ui.admin.time")}</b><b>{t("ui.admin.adminUser")}</b><b>{t("ui.admin.action")}</b><b>{t("ui.admin.targetMember")}</b><b>{t("ui.admin.reason")}</b></div>
           {auditLogs
             .filter((item) => `${item.adminName || ""} ${item.adminEmail || ""} ${item.action || ""} ${item.targetName || ""} ${item.reason || ""}`.toLowerCase().includes(auditQuery.toLower()))
             .map((item) => (
               <div className="table-row" key={item.id}>
-                <span>{item.createdAt?.toDate?.().toLocaleString("ar-DZ") || "—"}</span>
-                <span>{item.adminName || item.adminEmail || "أدمن"}</span>
-                <span>{item.action}</span>
+                <span>{item.createdAt?.toDate?.().toLocaleString(`${language}-DZ`) || "—"}</span>
+                <span>{item.adminName || item.adminEmail || t("ui.admin.adminName")}</span>
+                <span>{localizeAuditAction(item.action)}</span>
                 <span>{item.targetName || item.targetId || "—"}</span>
                 <span>{item.reason || "—"}</span>
               </div>
             ))}
         </div>
+        </>}
       </section>
 
       {formOpen && (
         <div className="modal-backdrop">
           <form className="opportunity-modal" onSubmit={addOpportunity}>
-            <button type="button" className="modal-close" onClick={() => { setFormOpen(false); setEditingId(null); }}><X /></button>
-            <h2>{editingId ? "تعديل فرصة التطوع" : "إضافة فرصة تطوع"}</h2>
-            {["title","location","date","spots"].map((field) => (
-              <label key={field}>{field === "title" ? "عنوان الفرصة" : field === "location" ? "المكان (الولاية / البلدية / الحي)" : field === "date" ? "التاريخ" : "عدد الأماكن"}
-                <input type={field === "date" ? "date" : field === "spots" ? "number" : "text"} value={form[field]} onChange={(e) => setForm({ ...form, [field]:e.target.value })} required />
-              </label>
-            ))}
+            <button type="button" className="modal-close" onClick={() => { setFormOpen(false); setEditingId(null); }} aria-label={t("admin.actions.close")}><X /></button>
+            <h2>{editingId ? t("admin.editOpportunityTitle") : t("admin.upcomingFormTitle")}</h2>
+            <label>{t("admin.fields.opportunityTitle")}<input value={form.title} onChange={(event) => setForm({ ...form, title:event.target.value })} required /></label>
+            <label>{t("admin.fields.wilaya")}
+              <select value={form.wilaya} onChange={(event) => setForm({ ...form, wilaya:event.target.value, daira:"", municipality:"" })} required>
+                <option value="">{t("admin.placeholders.chooseWilaya")}</option>
+                {locations.map((item) => <option key={item.code} value={item.name}>{item.code} - {localizedLocationName(item)}</option>)}
+              </select>
+            </label>
+            <label>{t("admin.fields.daira")}
+              <select value={form.daira} onChange={(event) => setForm({ ...form, daira:event.target.value, municipality:"" })} disabled={!form.wilaya} required>
+                <option value="">{t("admin.placeholders.chooseDaira")}</option>
+                {selectedWilaya?.dairas.map((item) => <option key={item.code} value={item.name}>{localizedLocationName(item)}</option>)}
+              </select>
+            </label>
+            <label>{t("admin.fields.municipality")}
+              <select value={form.municipality} onChange={(event) => setForm({ ...form, municipality:event.target.value })} disabled={!selectedDaira} required>
+                <option value="">{t("admin.placeholders.chooseMunicipality")}</option>
+                {selectedDaira?.municipalities.map((item) => <option key={item.code} value={item.name}>{localizedLocationName(item)}</option>)}
+              </select>
+            </label>
+            <label>{t("admin.fields.neighborhood")}<input value={form.neighborhood} placeholder={t("admin.placeholders.neighborhood")} onChange={(event) => setForm({ ...form, neighborhood:event.target.value })} required /></label>
+            <label>{t("admin.fields.date")}<input type="date" value={form.date} onChange={(event) => setForm({ ...form, date:event.target.value })} required /></label>
+            <label>{t("admin.fields.spots")}<input type="number" min="1" value={form.spots} onChange={(event) => setForm({ ...form, spots:event.target.value })} required /></label>
             <label className="opportunity-image-upload">
-              صورة المبادرة
+              {t("admin.fields.coverPhoto")}
               <input
                 type="file"
                 accept="image/*"
@@ -817,63 +1159,64 @@ export default function AdminPage() {
               />
               {(imagePreview || form.image) && (
                 <div className="opportunity-image-preview">
-                  <Image src={imagePreview || form.image} alt="معاينة صورة المبادرة" fill sizes="280px" unoptimized />
+                  <Image src={imagePreview || form.image} alt={t("admin.fields.coverPhoto")} fill sizes="280px" unoptimized />
                 </div>
               )}
               {!imagePreview && !form.image && (
-                <span className="opportunity-image-empty"><Upload size={20} />اختر صورة من الجهاز</span>
+                <span className="opportunity-image-empty"><Upload size={20} />{t("admin.actions.chooseCover")}</span>
               )}
             </label>
-            <label>وقت المبادرة
-              <input type="time" value={form.startTime || ""} onChange={(e) => setForm({ ...form, startTime:e.target.value })} />
+            <label>{t("admin.fields.meetingTime")}
+              <input type="time" value={form.startTime || ""} onChange={(e) => setForm({ ...form, startTime:e.target.value })} required />
             </label>
-            <label>نقطة التجمع
-              <input type="text" value={form.meetingPoint || ""} onChange={(e) => setForm({ ...form, meetingPoint:e.target.value })} placeholder="اسم أو عنوان نقطة التجمع" />
+            <label>{t("admin.fields.meetingPoint")}
+              <input type="text" value={form.meetingPoint || ""} onChange={(e) => setForm({ ...form, meetingPoint:e.target.value })} placeholder={t("admin.placeholders.meetingPoint")} required />
             </label>
-            <label>رابط Google Maps
-              <input type="url" value={form.meetingMapUrl || ""} onChange={(e) => setForm({ ...form, meetingMapUrl:e.target.value })} placeholder="https://maps.google.com/..." />
+            {editingId && <>
+            <label>{t("admin.fields.meetingMap")}
+              <input type="url" value={form.meetingMapUrl || ""} onChange={(e) => setForm({ ...form, meetingMapUrl:e.target.value })} placeholder={t("admin.placeholders.mapsUrl")} />
             </label>
-            <label>المستلزمات المطلوبة
-              <input type="text" value={form.supplies || ""} onChange={(e) => setForm({ ...form, supplies:e.target.value })} placeholder="قفازات، زجاجة ماء، ملابس مريحة..." />
+            <label>{t("admin.fields.supplies")}
+              <input type="text" value={form.supplies || ""} onChange={(e) => setForm({ ...form, supplies:e.target.value })} />
             </label>
-            <label>رقم منسق المبادرة
-              <input type="tel" value={form.coordinatorPhone || ""} onChange={(e) => setForm({ ...form, coordinatorPhone:e.target.value })} placeholder="05xxxxxxxx" />
+            <label>{t("admin.fields.coordinatorPhone")}
+              <input type="tel" value={form.coordinatorPhone || ""} onChange={(e) => setForm({ ...form, coordinatorPhone:e.target.value })} />
             </label>
-            <label>التصنيف
+            <label>{t("admin.fields.category")}
               <input
                 type="text"
                 list="opportunity-categories"
                 value={form.category}
                 onChange={(e) => setForm({ ...form, category:e.target.value })}
-                placeholder="اكتب تصنيف الفرصة"
+                placeholder={t("admin.placeholders.categoryOpportunity")}
                 required
               />
               <datalist id="opportunity-categories">
-                <option value="بيئة" />
-                <option value="تعليم" />
-                <option value="إغاثة" />
-                <option value="صحة" />
+                <option value={t("ui.opportunity.categoryEnvironment")} />
+                <option value={t("ui.extra.opportunity.categoryEducation")} />
+                <option value={t("ui.extra.opportunity.categoryRelief")} />
+                <option value={t("ui.extra.opportunity.categoryHealth")} />
               </datalist>
             </label>
-            <label>وصف المبادرة
+            <label>{t("admin.fields.description")}
               <textarea
                 value={form.description || ""}
                 onChange={(event) => setForm({ ...form, description:event.target.value })}
-                placeholder="اكتب خطة المبادرة ووصف النشاط المتوقع..."
+                placeholder={t("admin.placeholders.description")}
                 rows={4}
               />
             </label>
-            <label>تقرير الإنجاز / ما فعلناه بالضبط
+            <label>{t("admin.fields.achievementReport")}
               <textarea
                 value={form.achievementReport || ""}
                 onChange={(event) => setForm({ ...form, achievementReport:event.target.value })}
-                placeholder="صف بالتفصيل العمل المنجز في الميدان والنتائج المحققة..."
+                placeholder={t("admin.placeholders.achievementReport")}
                 rows={5}
               />
             </label>
             <div className="volunteer-tag-picker">
               <div className="volunteer-tag-head">
-                <strong>الإشارة إلى المشاركين</strong>
+                <strong>{t("admin.fields.tagParticipants")}</strong>
                 <button
                   type="button"
                   onClick={() => {
@@ -885,15 +1228,15 @@ export default function AdminPage() {
                       : volunteers.map((item) => item.uid);
                     setForm({ ...form, taggedVolunteerIds:[...new Set(ids)] });
                   }}
-                >تحديد جميع المسجلين</button>
+                >{t("admin.actions.selectAllRegistrants")}</button>
               </div>
               <label>
-                بحث بالاسم أو الرقم التسلسلي
+                {t("admin.fields.volunteerSearch")}
                 <input
                   type="search"
                   value={volunteerTagQuery}
                   onChange={(event) => setVolunteerTagQuery(event.target.value)}
-                  placeholder="@اسم المتطوع"
+                  placeholder={t("admin.placeholders.tagVolunteer")}
                 />
               </label>
               <div className="volunteer-tag-list">
@@ -917,30 +1260,78 @@ export default function AdminPage() {
                       >
                         {item.photoURL
                           ? <Image src={item.photoURL} alt="" width={34} height={34} unoptimized />
-                          : <span className="tag-avatar-fallback">{item.name?.[0] || "م"}</span>}
-                        <span>@{item.name || "متطوع"} {item.surname || ""}</span>
+                          : <span className="tag-avatar-fallback">{item.name?.[0] || t("ui.extra.opportunity.volunteerInitial")}</span>}
+                        <span>@{item.name || t("ui.admin.volunteerDefault")} {item.surname || ""}</span>
                         <small>{item.serialNumber || ""}</small>
                       </button>
                     );
                   })}
               </div>
             </div>
-            <button className="primary-admin" type="submit"><Plus size={18} />حفظ الفرصة</button>
+            </>}
+            {canSubmitOpportunity && <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.saveOpportunity")}</button>}
+          </form>
+        </div>
+      )}
+      {completedFormOpen && (
+        <div className="modal-backdrop">
+          <form className="opportunity-modal completed-initiative-form" onSubmit={saveCompletedInitiative}>
+            <button type="button" className="modal-close" onClick={() => setCompletedFormOpen(false)} aria-label={t("admin.actions.close")}><X /></button>
+            <h2>{t("admin.completedFormTitle")}</h2>
+            <label>{t("admin.fields.completedTitle")}<input value={completedForm.title} onChange={(event) => setCompletedForm({ ...completedForm, title:event.target.value })} required /></label>
+            <label>{t("admin.fields.completedPlace")}<input value={completedForm.location} placeholder={t("admin.placeholders.completedPlace")} onChange={(event) => setCompletedForm({ ...completedForm, location:event.target.value })} required /></label>
+            <label>{t("admin.fields.category")}<input value={completedForm.category} placeholder={t("admin.placeholders.category")} onChange={(event) => setCompletedForm({ ...completedForm, category:event.target.value })} required /></label>
+            <label>{t("admin.fields.completedDate")}<input type="date" value={completedForm.date} onChange={(event) => setCompletedForm({ ...completedForm, date:event.target.value })} required /></label>
+            <label>{t("admin.fields.completedTime")}<input type="time" value={completedForm.time} onChange={(event) => setCompletedForm({ ...completedForm, time:event.target.value })} required /></label>
+            <label>{t("admin.fields.description")}<textarea rows={3} value={completedForm.description} placeholder={t("admin.placeholders.description")} onChange={(event) => setCompletedForm({ ...completedForm, description:event.target.value })} required /></label>
+            <label>{t("admin.fields.achievementReport")}<textarea rows={4} value={completedForm.achievementReport} placeholder={t("admin.placeholders.achievementReport")} onChange={(event) => setCompletedForm({ ...completedForm, achievementReport:event.target.value })} required /></label>
+            <label>{t("admin.fields.images")}
+              <input type="file" accept="image/*" multiple required onChange={async (event) => {
+                const files = Array.from(event.target.files || []);
+                if (files.length > 4) {
+                  setActionError(t("admin.messages.maxImages"));
+                  event.target.value = "";
+                  return;
+                }
+                try {
+                  setCompletedImages(await Promise.all(files.map((file) => compressImageFile(file, t))));
+                  setActionError("");
+                } catch (error) {
+                  setActionError(error.message);
+                }
+              }} />
+            </label>
+            {completedImages.length > 0 && <div className="completed-image-previews">{completedImages.map((image, index) => <Image key={index} src={image} alt={`${t("admin.fields.images")} ${index + 1}`} width={76} height={64} unoptimized />)}</div>}
+            <div className="volunteer-tag-picker">
+              <strong>{t("admin.fields.taggedPeople")}</strong>
+              <div className="volunteer-tag-list">
+                {volunteers.map((member) => {
+                  const selected = completedForm.taggedVolunteerIds.includes(member.uid);
+                  return <button type="button" className={selected ? "selected" : ""} key={member.uid} onClick={() => setCompletedForm({
+                    ...completedForm,
+                    taggedVolunteerIds:selected
+                      ? completedForm.taggedVolunteerIds.filter((uid) => uid !== member.uid)
+                      : [...completedForm.taggedVolunteerIds, member.uid],
+                  })}>{member.name} {member.surname} <small>{member.serialNumber || member.uid}</small></button>;
+                })}
+              </div>
+            </div>
+            {canSubmitCompletedInitiative && <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.confirmPublish")}</button>}
           </form>
         </div>
       )}
       {awardTarget && (
         <div className="modal-backdrop" role="presentation">
           <form className="opportunity-modal points-modal" onSubmit={awardPoints} dir="rtl">
-            <button type="button" className="modal-close" onClick={() => setAwardTarget(null)} aria-label="إغلاق"><X /></button>
-            <h2>منح نقاط إلى {awardTarget.name} {awardTarget.surname}</h2>
-            <label>عدد النقاط
+            <button type="button" className="modal-close" onClick={() => setAwardTarget(null)} aria-label={t("ui.admin.close")}><X /></button>
+            <h2>{t("ui.admin.awardPointsTo")} {awardTarget.name} {awardTarget.surname}</h2>
+            <label>{t("ui.admin.numberOfPoints")}
               <input type="number" min="1" step="1" value={awardAmount} onChange={(event) => setAwardAmount(event.target.value)} required />
             </label>
-            <label>سبب المنح والسلوك
-              <input value={awardReason} onChange={(event) => setAwardReason(event.target.value)} placeholder="مثال: الالتزام والمبادرة في النشاط" required />
+            <label>{t("ui.admin.awardReason")}
+              <input value={awardReason} onChange={(event) => setAwardReason(event.target.value)} placeholder={t("ui.admin.awardReasonExample")} required />
             </label>
-            <button className="primary-admin" type="submit"><Plus size={18} />تأكيد منح النقاط</button>
+            {canSubmitAward && <button className="primary-admin" type="submit"><Plus size={18} />{t("ui.admin.confirmAward")}</button>}
           </form>
         </div>
       )}

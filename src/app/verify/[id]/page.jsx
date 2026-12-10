@@ -9,7 +9,7 @@ export default async function VerifyPage({ params }) {
   const { id } = await params;
   return (
     <Suspense fallback={
-      <main className="certificate-page" aria-label="جارٍ التحقق من الشهادة" aria-busy="true">
+      <main className="certificate-page" aria-busy="true">
         <article className="certificate certificate-loading">
           <div className="skeleton-line title" />
           <div className="skeleton-line" />

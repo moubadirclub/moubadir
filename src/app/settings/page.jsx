@@ -3,9 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function SettingsPage() {
   const { user, profile, changePassword, logout, deleteAccount } = useAuth();
+  const { language, t } = useLanguage();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState("");
@@ -16,21 +18,21 @@ export default function SettingsPage() {
     setError("");
     setMessage("");
     if (password !== confirm) {
-      setError("كلمتا المرور غير متطابقتين.");
+      setError(t("ui.settings.passwordMismatch"));
       return;
     }
     try {
       await changePassword(password);
       setPassword("");
       setConfirm("");
-      setMessage("تم تغيير كلمة المرور بنجاح.");
+      setMessage(t("ui.settings.passwordChanged"));
     } catch (changeError) {
-      setError(changeError.message);
+      setError(changeError.code === "auth/weak-password" ? t("ui.auth.weakPassword") : changeError.message);
     }
   };
 
   const removeAccount = async () => {
-    if (!window.confirm("هل تريد حذف حسابك نهائياً؟ لا يمكن التراجع عن هذا الإجراء.")) return;
+    if (!window.confirm(t("ui.settings.deleteConfirm"))) return;
     try {
       await deleteAccount();
     } catch (deleteError) {
@@ -41,26 +43,26 @@ export default function SettingsPage() {
   const origin = typeof window !== "undefined" ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || "");
   const referral = `${process.env.NEXT_PUBLIC_SITE_URL || origin}/?ref=${encodeURIComponent(profile?.referralCode || user?.uid || "")}`;
 
-  if (!user) return <main className="admin-denied"><h1>يرجى تسجيل الدخول أولاً</h1><Link href="/">العودة للرئيسية</Link></main>;
+  if (!user) return <main className="admin-denied"><h1>{t("ui.settings.loginRequired")}</h1><Link href="/">{t("ui.settings.home")}</Link></main>;
 
   return (
-    <main className="settings-page" dir="rtl">
-      <Link href="/">← العودة للرئيسية</Link>
+    <main className="settings-page" dir={language === "ar" ? "rtl" : "ltr"}>
+      <Link href="/">← {t("ui.settings.home")}</Link>
       <section className="settings-card">
-        <h1>إعدادات الحساب</h1>
-        <h2>تغيير كلمة المرور</h2>
+        <h1>{t("ui.settings.title")}</h1>
+        <h2>{t("ui.settings.changePassword")}</h2>
         <form onSubmit={updatePassword}>
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} placeholder="كلمة المرور الجديدة" required />
-          <input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} minLength={6} placeholder="تأكيد كلمة المرور" required />
-          <button className="animated-button" type="submit">حفظ كلمة المرور</button>
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} placeholder={t("ui.settings.newPassword")} required />
+          <input type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} minLength={6} placeholder={t("ui.settings.confirmPassword")} required />
+          <button className="animated-button" type="submit">{t("ui.settings.savePassword")}</button>
         </form>
         {message && <p className="form-error" style={{background:"#edf8f2",color:"#087d66"}}>{message}</p>}
         {error && <p className="form-error">{error}</p>}
-        <h2>رابط الدعوة الخاص بك</h2>
+        <h2>{t("ui.settings.referralTitle")}</h2>
         <input readOnly value={referral} onFocus={(event) => event.target.select()} style={{width:"100%",height:"44px",border:"1px solid #dce8f2",borderRadius:"9px",padding:"0 12px"}} />
-        <p>يحصل الداعِ على 50 نقطة إضافية عند إكمال صديق التسجيل عبر هذا الرابط.</p>
-        <button className="animated-button" type="button" onClick={logout}>تسجيل الخروج</button>
-        <button type="button" className="animated-button" style={{background:"#b54b4b",marginTop:"12px"}} onClick={removeAccount}>حذف حسابي نهائياً</button>
+        <p>{t("ui.settings.referralDescription")}</p>
+        <button className="animated-button" type="button" onClick={logout}>{t("ui.settings.logout")}</button>
+        <button type="button" className="animated-button" style={{background:"#b54b4b",marginTop:"12px"}} onClick={removeAccount}>{t("ui.settings.deleteAccount")}</button>
       </section>
     </main>
   );

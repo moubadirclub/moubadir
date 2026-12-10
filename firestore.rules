@@ -106,6 +106,26 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /weeklyChallenges/{challengeId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == "pending"
+        && request.resource.data.images is list
+        && request.resource.data.images.size() > 0
+        && request.resource.data.images.size() <= 4;
+      allow update, delete: if isAdmin();
+    }
+
+    match /completedInitiatives/{initiativeId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /teams/{opportunityId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

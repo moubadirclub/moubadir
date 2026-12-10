@@ -2,13 +2,19 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import { Download, Share2, ShieldCheck } from "lucide-react";
-import { generateVolunteerSerial } from "@/lib/volunteer";
+import { Download, ShieldCheck } from "lucide-react";
+import { generateVolunteerSerial, getVolunteerBadges, getVolunteerRank } from "@/lib/volunteer";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function DigitalVolunteerCard({ user, profile }) {
+  const { language, t } = useLanguage();
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const serialNumber = profile?.serialNumber || generateVolunteerSerial(user?.uid);
-  const birthPlace = profile?.birthPlace || profile?.municipality || profile?.wilaya || "غير محدد";
+  const rank = getVolunteerRank(profile?.points);
+  const badges = getVolunteerBadges(profile || {});
+  const rankName = t(`ui.card.${rank.key}`);
+  const badgeName = (badge) => t(`ui.card.${badge.key}`);
+  const birthPlace = profile?.birthPlace || profile?.municipality || profile?.wilaya || t("ui.card.notSpecified");
   const origin = typeof window !== "undefined"
     ? window.location.origin
     : (process.env.NEXT_PUBLIC_SITE_URL || "https://moubadir.vercel.app");
@@ -53,8 +59,8 @@ export default function DigitalVolunteerCard({ user, profile }) {
 
     context.fillStyle = "#0f172a";
     context.font = "900 58px Arial";
-    context.textAlign = "right";
-    context.fillText("بطاقة متطوع", 1500, 120);
+    context.textAlign = language === "ar" ? "right" : "left";
+    context.fillText(t("ui.card.title"), language === "ar" ? 1500 : 80, 120);
 
     try {
       const logo = await loadImage("/logo.jpg");
@@ -87,15 +93,15 @@ export default function DigitalVolunteerCard({ user, profile }) {
       context.fill();
     }
 
-    context.textAlign = "right";
+    context.textAlign = language === "ar" ? "right" : "left";
     context.fillStyle = "#334155";
     context.font = "700 34px Arial";
     const details = [
-      `الاسم: ${profile?.name || "غير محدد"}`,
-      `اللقب: ${profile?.surname || "غير محدد"}`,
-      `تاريخ الميلاد: ${profile?.birth || "غير محدد"}`,
-      `مكان الميلاد: ${birthPlace}`,
-      `الرقم التسلسلي: ${serialNumber}`,
+      `${t("ui.card.name")}: ${profile?.name || t("ui.card.notSpecified")}`,
+      `${t("ui.card.surname")}: ${profile?.surname || t("ui.card.notSpecified")}`,
+      `${t("ui.card.birth")}: ${profile?.birth || t("ui.card.notSpecified")}`,
+      `${t("ui.card.birthplace")}: ${birthPlace}`,
+      `${t("ui.card.serial")}: ${serialNumber}`,
     ];
     details.forEach((line, index) => context.fillText(line, 1110, 315 + index * 82));
 
@@ -131,22 +137,11 @@ export default function DigitalVolunteerCard({ user, profile }) {
     link.click();
   };
 
-  const shareCard = async () => {
-    if (!navigator.share) {
-      await exportCard();
-      return;
-    }
-    await navigator.share({
-      title: "بطاقة متطوعي مبادر",
-      text: `بطاقة العضوية الرقمية لـ ${profile?.name || "متطوع"} - ${serialNumber}`,
-      url: verificationUrl,
-    });
-  };
-
   return (
     <div className="digital-id-wrap">
       <article
         className="digital-id-card"
+        dir={language === "ar" ? "rtl" : "ltr"}
         onPointerMove={handleTilt}
         onPointerLeave={() => setTilt({ x: 0, y: 0 })}
         style={{ "--card-tilt-x": `${tilt.x}deg`, "--card-tilt-y": `${tilt.y}deg` }}
@@ -155,11 +150,11 @@ export default function DigitalVolunteerCard({ user, profile }) {
         <header className="digital-id-header">
           <div>
             <ShieldCheck size={20} />
-            <h2>بطاقة متطوع</h2>
+            <h2>{t("ui.card.title")}</h2>
           </div>
           <div className="digital-id-brand">
-            <div><strong>مُبَادِر</strong><span>RISE &amp; LEAD</span></div>
-            <Image src="/logo.jpg" alt="مبادِر" width={68} height={68} />
+              <div><strong>مُبَادِر</strong><span>RISE &amp; LEAD</span></div>
+              <Image src="/logo.jpg" alt={t("ui.card.brand")} width={68} height={68} />
           </div>
         </header>
         <div className="digital-id-body">
@@ -167,25 +162,28 @@ export default function DigitalVolunteerCard({ user, profile }) {
             {profile?.photoURL
               ? <Image src={profile.photoURL} alt="" fill sizes="180px" unoptimized />
               : <span>{profile?.name?.[0] || "م"}</span>}
-            <b className="digital-id-seal">مبادر</b>
+            <b className="digital-id-seal">{t("ui.card.seal")}</b>
           </div>
           <dl className="digital-id-details">
-            <div><dt>الاسم</dt><dd>{profile?.name || "غير محدد"}</dd></div>
-            <div><dt>اللقب</dt><dd>{profile?.surname || "غير محدد"}</dd></div>
-            <div><dt>تاريخ الميلاد</dt><dd>{profile?.birth || "غير محدد"}</dd></div>
-            <div><dt>مكان الميلاد</dt><dd>{birthPlace}</dd></div>
-            <div><dt>الرقم التسلسلي</dt><dd>{serialNumber}</dd></div>
+            <div><dt>{t("ui.card.name")}</dt><dd>{profile?.name || t("ui.card.notSpecified")}</dd></div>
+            <div><dt>{t("ui.card.surname")}</dt><dd>{profile?.surname || t("ui.card.notSpecified")}</dd></div>
+            <div><dt>{t("ui.card.birth")}</dt><dd>{profile?.birth || t("ui.card.notSpecified")}</dd></div>
+            <div><dt>{t("ui.card.birthplace")}</dt><dd>{birthPlace}</dd></div>
+            <div><dt>{t("ui.card.serial")}</dt><dd>{serialNumber}</dd></div>
+            <div><dt>{t("ui.card.rank")}</dt><dd>{rank.icon} {rankName}</dd></div>
           </dl>
           <div className="digital-id-qr">
-            <Image src={qrUrl} alt={`رمز التحقق ${serialNumber}`} width={112} height={112} unoptimized />
-            <span>مسح للتحقق</span>
+            <Image src={qrUrl} alt={`${t("ui.card.qrAlt")} ${serialNumber}`} width={112} height={112} unoptimized />
+            <span>{t("ui.card.scanToVerify")}</span>
           </div>
+        </div>
+        <div className="digital-id-badges" aria-label={t("ui.card.badges")}>
+          {badges.length ? badges.map((badge) => <span key={badge.key}>{badge.icon} {badgeName(badge)}</span>) : <span>{t("ui.card.beginning")}</span>}
         </div>
         <footer className="digital-id-footer">moubadir.vercel.app</footer>
       </article>
       <div className="digital-id-actions">
-        <button type="button" onClick={exportCard}><Download size={18} />تحميل البطاقة / الشهادات</button>
-        <button type="button" onClick={shareCard}><Share2 size={18} />مشاركة على إنستغرام</button>
+        <button type="button" onClick={exportCard}><Download size={18} />{t("ui.card.download")}</button>
       </div>
     </div>
   );

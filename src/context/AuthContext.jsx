@@ -10,6 +10,7 @@ const AuthContext = createContext({
   user: null,
   profile: null,
   loading: true,
+  registrationPending: false,
   register: async () => null,
   login: async () => null,
   logout: async () => null,
@@ -40,6 +41,7 @@ export function AuthProvider({ children }) {
     return parsed.profileComplete ? parsed : null;
   });
   const [loading, setLoading] = useState(firebaseEnabled);
+  const [registrationPending, setRegistrationPending] = useState(false);
 
   useEffect(() => {
     if (!firebaseEnabled) return undefined;
@@ -81,6 +83,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const register = async (email, password) => {
+    setRegistrationPending(true);
     if (!firebaseEnabled) {
       const demo = { uid: "demo-user", email };
       setUser(demo);
@@ -88,8 +91,13 @@ export function AuthProvider({ children }) {
       setProfile(null);
       return demo;
     }
-    const credential = await createUserWithEmailAndPassword(auth, email, password);
-    return credential.user;
+    try {
+      const credential = await createUserWithEmailAndPassword(auth, email, password);
+      return credential.user;
+    } catch (error) {
+      setRegistrationPending(false);
+      throw error;
+    }
   };
 
   const login = async (email, password) => {
@@ -126,31 +134,34 @@ export function AuthProvider({ children }) {
     return credential.user;
   };
 
-  const completeProfile = async (data) => {
+  const completeProfile = async (data, account = user) => {
+    if (!account) throw new Error("تعذر العثور على الحساب لإكمال الملف الشخصي.");
     if (!firebaseEnabled) {
       const record = {
         ...data,
-        email: user.email,
-        uid: "demo-user",
-        serialNumber: data.serialNumber || generateVolunteerSerial("demo-user"),
+        email: account.email,
+        uid: account.uid,
+        serialNumber: data.serialNumber || generateVolunteerSerial(account.uid),
         profileComplete: true,
       };
       window.localStorage.setItem(DEMO_KEY, JSON.stringify(record));
       setProfile(record);
+      setRegistrationPending(false);
       return;
     }
     const record = {
       ...data,
-      email: user.email,
-      uid: user.uid,
-      serialNumber: data.serialNumber || generateVolunteerSerial(user.uid),
+      email: account.email,
+      uid: account.uid,
+      serialNumber: data.serialNumber || generateVolunteerSerial(account.uid),
       profileComplete: true,
-      points: 0,
-      hours: 0,
+      points: Number(data.points ?? profile?.points ?? 0),
+      hours: Number(data.hours ?? profile?.hours ?? 0),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(doc(db, "users", user.uid), record, { merge: true });
-    setProfile({ ...data, points: 0, hours: 0, email: user.email, uid: user.uid, profileComplete: true });
+    await setDoc(doc(db, "users", account.uid), record, { merge: true });
+    setProfile({ ...profile, ...record, updatedAt: undefined });
+    setRegistrationPending(false);
   };
 
   const changePassword = async (nextPassword) => {
@@ -174,6 +185,7 @@ export function AuthProvider({ children }) {
     }
     setUser(null);
     setProfile(null);
+    setRegistrationPending(false);
   };
 
   const deleteAccount = async () => {
@@ -182,6 +194,7 @@ export function AuthProvider({ children }) {
       window.localStorage.removeItem("moubadir-demo-admin");
       setUser(null);
       setProfile(null);
+      setRegistrationPending(false);
       return;
     }
     if (!auth.currentUser) throw new Error("لا يوجد مستخدم مسجل.");
@@ -189,10 +202,11 @@ export function AuthProvider({ children }) {
     await deleteUser(auth.currentUser);
     setUser(null);
     setProfile(null);
+    setRegistrationPending(false);
   };
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, register, login, logout, completeProfile, changePassword, deleteAccount }}>
+    <AuthContext.Provider value={{ user, profile, loading, registrationPending, register, login, logout, completeProfile, changePassword, deleteAccount }}>
       {children}
     </AuthContext.Provider>
   );
