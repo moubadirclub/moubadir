@@ -8,6 +8,7 @@ import AnimatedButton from "@/components/AnimatedButton";
 import LanguagePicker from "@/components/LanguagePicker";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
+import locations from "@/data/algeria_locations.json";
 
 const compressImage = (file, t) => new Promise((resolve, reject) => {
   const image = new window.Image();
@@ -45,13 +46,14 @@ const compressImage = (file, t) => new Promise((resolve, reject) => {
 
 export default function AuthPage() {
   const router = useRouter();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const { user, profile, register, login, completeProfile } = useAuth();
   const [signupAccount, setSignupAccount] = useState(null);
   const [mode, setMode] = useState("choose");
   const [step, setStep] = useState("auth");
   const [values, setValues] = useState({
     name: "", surname: "", email: "", password: "", confirmPassword: "", phone: "",
+    wilaya: "", daira: "", municipality: "",
   });
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [photo, setPhoto] = useState("");
@@ -72,6 +74,13 @@ export default function AuthPage() {
   };
 
   const update = (key) => (event) => setValues((current) => ({ ...current, [key]: event.target.value }));
+  const selectedWilaya = locations.find((item) => item.name === values.wilaya);
+  const selectedDaira = selectedWilaya?.dairas.find((item) => item.name === values.daira);
+  const localizedLocationName = (item) => {
+    if (language === "en") return item.nameEn || item.name;
+    if (language === "fr") return item.nameFr || item.name;
+    return item.name;
+  };
   const messageFor = (err) => {
     if (err?.code === "auth/invalid-credential" || err?.code === "auth/wrong-password" || err?.code === "auth/user-not-found") {
       return t("ui.auth.invalidCredentials");
@@ -117,6 +126,9 @@ export default function AuthPage() {
         name: values.name.trim(),
         surname: values.surname.trim(),
         phone: values.phone.trim(),
+        wilaya: values.wilaya,
+        daira: values.daira,
+        municipality: values.municipality,
         acceptedTerms: true,
         ...(skip ? {} : { photoURL: photo }),
         points: 0,
@@ -186,6 +198,29 @@ export default function AuthPage() {
           {mode === "signup" && <>
             <label>{t("ui.auth.confirmPassword")}<input type="password" value={values.confirmPassword} onChange={update("confirmPassword")} autoComplete="new-password" minLength={6} required /></label>
             <label>{t("ui.auth.phone")}<input type="tel" value={values.phone} onChange={update("phone")} autoComplete="tel" required /></label>
+            <fieldset className="auth-location-fields">
+              <legend>{t("ui.auth.locationTitle")}</legend>
+              <div className="auth-location-grid">
+                <label>{t("ui.auth.wilaya")}
+                  <select value={values.wilaya} onChange={(event) => setValues((current) => ({ ...current, wilaya:event.target.value, daira:"", municipality:"" }))} required>
+                    <option value="">-- {t("ui.auth.chooseWilaya")} --</option>
+                    {locations.map((item) => <option key={item.code} value={item.name}>{item.code} - {localizedLocationName(item)}</option>)}
+                  </select>
+                </label>
+                <label>{t("ui.auth.daira")}
+                  <select value={values.daira} onChange={(event) => setValues((current) => ({ ...current, daira:event.target.value, municipality:"" }))} disabled={!values.wilaya} required>
+                    <option value="">-- {t("ui.auth.chooseDaira")} --</option>
+                    {selectedWilaya?.dairas.map((item) => <option key={item.code} value={item.name}>{localizedLocationName(item)}</option>)}
+                  </select>
+                </label>
+                <label>{t("ui.auth.municipality")}
+                  <select value={values.municipality} onChange={update("municipality")} disabled={!values.daira} required>
+                    <option value="">-- {t("ui.auth.chooseMunicipality")} --</option>
+                    {selectedDaira?.municipalities.map((item) => <option key={item.code} value={item.name}>{localizedLocationName(item)}</option>)}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
             <label className="terms-row"><input type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} /><span>{t("auth.terms")}</span></label>
           </>}
           {error && <p className="form-error" role="alert">{error}</p>}
