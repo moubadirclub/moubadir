@@ -52,7 +52,7 @@ export default function AuthPage() {
   const [mode, setMode] = useState("choose");
   const [step, setStep] = useState("auth");
   const [values, setValues] = useState({
-    name: "", surname: "", email: "", password: "", confirmPassword: "", phone: "",
+    name: "", surname: "", birth: "", email: "", password: "", confirmPassword: "", phone: "",
     wilaya: "", daira: "", municipality: "",
   });
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -125,6 +125,7 @@ export default function AuthPage() {
       await completeProfile({
         name: values.name.trim(),
         surname: values.surname.trim(),
+        birth: values.birth,
         phone: values.phone.trim(),
         wilaya: values.wilaya,
         daira: values.daira,
@@ -192,6 +193,7 @@ export default function AuthPage() {
           {mode === "signup" && <>
             <label>{t("auth.name")}<input value={values.name} onChange={update("name")} autoComplete="given-name" required /></label>
             <label>{t("auth.surname")}<input value={values.surname} onChange={update("surname")} autoComplete="family-name" required /></label>
+            <label>{t("auth.birth")}<input type="date" value={values.birth} onChange={update("birth")} autoComplete="bday" required /></label>
           </>}
           <label>{t("auth.email")}<input type="email" value={values.email} onChange={update("email")} autoComplete="email" required /></label>
           <label>{t("auth.password")}<input type="password" value={values.password} onChange={update("password")} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required /></label>
