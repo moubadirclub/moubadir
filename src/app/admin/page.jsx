@@ -1123,6 +1123,7 @@ export default function AdminPage() {
           <form className="opportunity-modal" onSubmit={addOpportunity}>
             <button type="button" className="modal-close" onClick={() => { setFormOpen(false); setEditingId(null); }} aria-label={t("admin.actions.close")}><X /></button>
             <h2>{editingId ? t("admin.editOpportunityTitle") : t("admin.upcomingFormTitle")}</h2>
+            <div className="opportunity-modal-content">
             <label>{t("admin.fields.opportunityTitle")}<input value={form.title} onChange={(event) => setForm({ ...form, title:event.target.value })} required /></label>
             <label>{t("admin.fields.wilaya")}
               <select value={form.wilaya} onChange={(event) => setForm({ ...form, wilaya:event.target.value, daira:"", municipality:"" })} required>
@@ -1269,7 +1270,10 @@ export default function AdminPage() {
               </div>
             </div>
             </>}
-            {canSubmitOpportunity && <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.saveOpportunity")}</button>}
+            </div>
+            <div className="opportunity-modal-footer">
+            <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.saveOpportunity")}</button>
+            </div>
           </form>
         </div>
       )}
@@ -1278,6 +1282,7 @@ export default function AdminPage() {
           <form className="opportunity-modal completed-initiative-form" onSubmit={saveCompletedInitiative}>
             <button type="button" className="modal-close" onClick={() => setCompletedFormOpen(false)} aria-label={t("admin.actions.close")}><X /></button>
             <h2>{t("admin.completedFormTitle")}</h2>
+            <div className="opportunity-modal-content">
             <label>{t("admin.fields.completedTitle")}<input value={completedForm.title} onChange={(event) => setCompletedForm({ ...completedForm, title:event.target.value })} required /></label>
             <label>{t("admin.fields.completedPlace")}<input value={completedForm.location} placeholder={t("admin.placeholders.completedPlace")} onChange={(event) => setCompletedForm({ ...completedForm, location:event.target.value })} required /></label>
             <label>{t("admin.fields.category")}<input value={completedForm.category} placeholder={t("admin.placeholders.category")} onChange={(event) => setCompletedForm({ ...completedForm, category:event.target.value })} required /></label>
@@ -1316,7 +1321,10 @@ export default function AdminPage() {
                 })}
               </div>
             </div>
-            {canSubmitCompletedInitiative && <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.confirmPublish")}</button>}
+            </div>
+            <div className="opportunity-modal-footer">
+            <button className="primary-admin" type="submit"><Plus size={18} />{t("admin.actions.confirmPublish")}</button>
+            </div>
           </form>
         </div>
       )}
