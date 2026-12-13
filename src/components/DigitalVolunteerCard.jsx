@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { Download, ShieldCheck } from "lucide-react";
+import moubadirLogo from "../../LOGO.png";
 import { generateVolunteerSerial, getVolunteerBadges, getVolunteerRank } from "@/lib/volunteer";
 import { useLanguage } from "@/context/LanguageContext";
 
@@ -63,13 +64,8 @@ export default function DigitalVolunteerCard({ user, profile }) {
     context.fillText(t("ui.card.title"), language === "ar" ? 1500 : 80, 120);
 
     try {
-      const logo = await loadImage("/logo.jpg");
-      context.save();
-      context.beginPath();
-      context.arc(170, 125, 72, 0, Math.PI * 2);
-      context.clip();
-      context.drawImage(logo, 98, 53, 144, 144);
-      context.restore();
+      const logo = await loadImage(moubadirLogo.src);
+      context.drawImage(logo, 98, 35, 90, 120);
     } catch {
       // The card remains valid if the local logo cannot be loaded.
     }
@@ -154,7 +150,7 @@ export default function DigitalVolunteerCard({ user, profile }) {
           </div>
           <div className="digital-id-brand">
               <div><strong>مُبَادِر</strong><span>RISE &amp; LEAD</span></div>
-              <Image src="/logo.jpg" alt={t("ui.card.brand")} width={68} height={68} />
+              <Image src={moubadirLogo} alt={t("ui.card.brand")} width={68} height={68} />
           </div>
         </header>
         <div className="digital-id-body">

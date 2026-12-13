@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Upload } from "lucide-react";
 import AnimatedButton from "@/components/AnimatedButton";
 import LanguagePicker from "@/components/LanguagePicker";
+import moubadirLogo from "../../LOGO.png";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import locations from "@/data/algeria_locations.json";
@@ -149,7 +150,7 @@ export default function AuthPage() {
     return (
       <main className="auth-screen" dir="rtl">
         <section className="auth-card auth-photo-step">
-          <div className="auth-top"><Image src="/logo.jpg" alt="مبادر" width={82} height={82} priority /><LanguagePicker compact /></div>
+          <div className="auth-top"><Image src={moubadirLogo} alt="مبادر" width={82} height={82} priority /><LanguagePicker compact /></div>
           <h1>{t("ui.auth.photoTitle")}</h1>
           <p>{t("ui.auth.photoDescription")}</p>
           <label className="avatar-upload auth-avatar-upload">
@@ -180,7 +181,7 @@ export default function AuthPage() {
     <main className="auth-screen" dir="rtl">
       <div className="auth-orbit orbit-one" /><div className="auth-orbit orbit-two" />
       <section className="auth-card">
-        <div className="auth-top"><Image src="/logo.jpg" alt="مبادر" width={82} height={82} priority /><LanguagePicker compact /></div>
+        <div className="auth-top"><Image src={moubadirLogo} alt="مبادر" width={82} height={82} priority /><LanguagePicker compact /></div>
         <h1>مبادر</h1>
         <span className="auth-brand-tagline">RISE &amp; LEAD</span>
         {mode !== "choose" && <p>{mode === "login" ? t("ui.auth.loginSubtitle") : t("ui.auth.signupSubtitle")}</p>}

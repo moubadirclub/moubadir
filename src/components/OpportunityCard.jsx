@@ -9,6 +9,7 @@ import { doc, getDoc, runTransaction, serverTimestamp, updateDoc } from "firebas
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import moubadirLogo from "../../LOGO.png";
 
 export default function OpportunityCard({ opportunity }) {
   const { language, t } = useLanguage();
@@ -36,14 +37,15 @@ export default function OpportunityCard({ opportunity }) {
     : opportunity.image
       ? [opportunity.image]
       : ["https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=900&q=80"];
+  const resolvedCompletedImages = completedImages.map((image) => image === "/logo.jpg" ? moubadirLogo.src : image);
 
   useEffect(() => {
-    if (!opportunity.isCompleted || completedImages.length < 2) return undefined;
+    if (!opportunity.isCompleted || resolvedCompletedImages.length < 2) return undefined;
     const interval = window.setInterval(() => {
-      setSlideIndex((current) => (current + 1) % completedImages.length);
+      setSlideIndex((current) => (current + 1) % resolvedCompletedImages.length);
     }, 3600);
     return () => window.clearInterval(interval);
-  }, [opportunity.isCompleted, completedImages.length]);
+  }, [opportunity.isCompleted, resolvedCompletedImages.length]);
 
   useEffect(() => {
     if (!completedModalOpen) return undefined;
@@ -180,13 +182,20 @@ export default function OpportunityCard({ opportunity }) {
             if (event.key === "Enter" || event.key === " ") setCompletedModalOpen(true);
           }}>
           <div className="completed-card-slider" aria-label={opportunity.title}>
-            {completedImages.map((image, index) => (
+            {resolvedCompletedImages.map((image, index) => (
               <div
                 className={`completed-card-slide ${index === slideIndex ? "active" : ""}`}
                 key={`${image}-${index}`}
                 aria-hidden={index !== slideIndex}
               >
-                <Image src={image} alt={`${opportunity.title} ${index + 1}`} fill sizes="(max-width:600px) 100vw, (max-width:900px) 50vw, 25vw" unoptimized />
+                <Image
+                  src={image}
+                  alt={`${opportunity.title} ${index + 1}`}
+                  fill
+                  sizes="(max-width:600px) 100vw, (max-width:900px) 50vw, 25vw"
+                  unoptimized
+                  className={image === moubadirLogo.src ? "opportunity-logo-image" : ""}
+                />
               </div>
             ))}
             <span className="completed-category-badge">
@@ -203,7 +212,7 @@ export default function OpportunityCard({ opportunity }) {
                   <ChevronLeft size={18} />
                 </button>
                 <div className="completed-slider-dots">
-                  {completedImages.map((image, index) => (
+                  {resolvedCompletedImages.map((image, index) => (
                     <button type="button" key={`${image}-dot-${index}`} className={index === slideIndex ? "active" : ""}
                       aria-label={`Image ${index + 1}`}
                       onClick={(event) => { event.stopPropagation(); setSlideIndex(index); }} />
@@ -232,9 +241,16 @@ export default function OpportunityCard({ opportunity }) {
                 <h1>{opportunity.title}</h1>
               </header>
               <div className="completed-article-hero">
-                {completedImages.map((image, index) => (
+                {resolvedCompletedImages.map((image, index) => (
                   <div className="completed-article-image" key={`${image}-modal-${index}`}>
-                    <Image src={image} alt={`${opportunity.title} ${index + 1}`} fill sizes="(max-width:900px) 100vw, 760px" unoptimized />
+                    <Image
+                      src={image}
+                      alt={`${opportunity.title} ${index + 1}`}
+                      fill
+                      sizes="(max-width:900px) 100vw, 760px"
+                      unoptimized
+                      className={image === moubadirLogo.src ? "opportunity-logo-image" : ""}
+                    />
                   </div>
                 ))}
               </div>
@@ -287,11 +303,12 @@ export default function OpportunityCard({ opportunity }) {
     <article className="opportunity-card">
       <div className="opportunity-image">
         <Image
-          src={opportunity.image || "https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=900&q=80"}
+          src={opportunity.image === "/logo.jpg" ? moubadirLogo.src : opportunity.image || "https://images.unsplash.com/photo-1559027615-cd4628902d4a?auto=format&fit=crop&w=900&q=80"}
           alt={opportunity.title || t("ui.extra.opportunity.volunteerOpportunity")}
           fill
           sizes="(max-width:600px) 100vw, (max-width:900px) 50vw, 25vw"
           unoptimized
+          className={opportunity.image === "/logo.jpg" ? "opportunity-logo-image" : ""}
         />
         <span>{categoryTranslations[opportunity.category] || opportunity.category || t("ui.opportunity.categoryEnvironment")}</span>
       </div>

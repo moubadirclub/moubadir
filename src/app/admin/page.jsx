@@ -2,8 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import moubadirLogo from "../../../LOGO.png";
 import Link from "next/link";
-import { ArrowLeft, ClipboardList, Download, Eye, EyeOff, Lightbulb, Moon, Plus, Search, ShieldCheck, Sun, Trash2, Upload, UserRound, Users, X } from "lucide-react";
+import { ArrowLeft, ClipboardList, Download, Eye, EyeOff, Lightbulb, Moon, Plus, QrCode, Search, ShieldCheck, Sun, Trash2, Upload, UserRound, Users, X } from "lucide-react";
 import { addDoc, collection, deleteDoc, doc, getDocs, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { auth, db, firebaseEnabled, storage } from "@/lib/firebase";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
@@ -14,6 +15,13 @@ import { useLanguage } from "@/context/LanguageContext";
 import LanguagePicker from "@/components/LanguagePicker";
 import { isPlatformAdmin } from "@/lib/admin";
 import locations from "@/data/algeria_locations.json";
+import QrManagementPanel from "@/components/QrManagementPanel";
+
+const qrSectionCopy = {
+  ar:{ title:"QR", description:"إنشاء رموز QR للنقاط وتنزيلها أو طباعتها." },
+  en:{ title:"QR", description:"Create, download, and print point QR codes." },
+  fr:{ title:"QR", description:"Créer, télécharger et imprimer des codes QR de points." },
+};
 
 const compressImageFile = (file, t) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -92,6 +100,7 @@ export default function AdminPage() {
   const [completedImages, setCompletedImages] = useState([]);
 
   const isAdmin = isPlatformAdmin(user, profile);
+  const qrLabels = qrSectionCopy[language] || qrSectionCopy.ar;
   const selectedWilaya = locations.find((item) => item.name === form.wilaya);
   const selectedDaira = selectedWilaya?.dairas.find((item) => item.name === form.daira);
   const canSubmitOpportunity = Boolean(
@@ -325,7 +334,7 @@ export default function AdminPage() {
         ...form,
         location:[form.neighborhood, form.municipality, form.daira, form.wilaya].filter(Boolean).join("، ") || form.location,
         spots:Number(form.spots),
-        image:uploadedImage || "/logo.jpg",
+        image:uploadedImage || moubadirLogo.src,
         description:form.description || "",
         achievementReport:form.achievementReport || "",
         taggedVolunteerIds:taggedVolunteers.map((item) => item.uid),
@@ -903,7 +912,7 @@ export default function AdminPage() {
   return (
     <main className="admin-page" dir={language === "ar" ? "rtl" : "ltr"}>
       <aside className="admin-sidebar">
-        <Image src="/logo.jpg" alt="Rise & Lead" width={70} height={70} />
+        <Image src={moubadirLogo} alt="مبادر" width={70} height={70} />
         <nav><Link href="/" className="active"><ArrowLeft size={18} />{t("ui.admin.dashboard")}</Link><Link href="/">{t("ui.admin.homePage")}</Link></nav>
       </aside>
       <section className="admin-content">
@@ -923,6 +932,7 @@ export default function AdminPage() {
               ["registrations", t("ui.admin.registrations"), t("ui.admin.registrationTools"), <ClipboardList key="icon" />],
               ["team", t("ui.admin.team"), t("ui.admin.teamTools"), <UserRound key="icon" />],
               ["challenges", t("ui.admin.challenges"), t("ui.admin.challengeTools"), <Lightbulb key="icon" />],
+              ["qr", qrLabels.title, qrLabels.description, <QrCode key="icon" />],
               ["audit", t("ui.admin.audit"), t("ui.admin.auditTools"), <ShieldCheck key="icon" />],
             ].map(([id, title, description, icon]) => (
               <button type="button" className="admin-hub-card" key={id} onClick={() => {
@@ -935,7 +945,7 @@ export default function AdminPage() {
         ) : (
           <div className="admin-section-toolbar">
             <button type="button" className="export-button" onClick={() => navigateSection("")}><ArrowLeft size={17} />{t("ui.admin.back")}</button>
-            <h2>{section === "opportunities" ? t("admin.opportunitySectionTitle") : t(`ui.extra.admin.section${section[0].toUpperCase()}${section.slice(1)}`)}</h2>
+            <h2>{section === "opportunities" ? t("admin.opportunitySectionTitle") : section === "qr" ? qrLabels.title : t(`ui.extra.admin.section${section[0].toUpperCase()}${section.slice(1)}`)}</h2>
           </div>
         )}
         {section === "opportunities" && <>
@@ -982,7 +992,7 @@ export default function AdminPage() {
                     isFull:Boolean(item.isFull),
                   });
                   setImageFile(null);
-                  setImagePreview(item.image && item.image !== "/logo.jpg" ? item.image : "");
+                  setImagePreview(item.image && item.image !== "/logo.jpg" && item.image !== moubadirLogo.src ? item.image : "");
                   setFormOpen(true);
                 }}>{t("admin.opportunityActions.edit")}</button>
                 <button onClick={() => toggleFull(item)}>{item.isFull ? t("admin.opportunityActions.openRegistration") : t("admin.opportunityActions.closeRegistration")}</button>
@@ -1172,6 +1182,7 @@ export default function AdminPage() {
             ))}
         </div>
         </>}
+        {section === "qr" && <QrManagementPanel user={user} language={language} />}
       </section>
 
       {formOpen && (

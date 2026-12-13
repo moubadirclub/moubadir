@@ -12,6 +12,16 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin"));
     }
 
+    function pairedQrRedemption(userId, codeId, pointValue) {
+      let redemptionPath = /databases/$(database)/documents/users/$(userId)/qrRedemptions/$(codeId);
+      return request.resource.data.points == resource.data.points + pointValue
+        && !exists(redemptionPath)
+        && existsAfter(redemptionPath)
+        && getAfter(redemptionPath).data.userId == userId
+        && getAfter(redemptionPath).data.qrCodeId == codeId
+        && getAfter(redemptionPath).data.points == pointValue;
+    }
+
     match /users/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
       allow create: if isAdmin()
@@ -23,7 +33,65 @@ service cloud.firestore {
       allow update: if isAdmin()
         || (signedIn()
           && request.auth.uid == userId
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["role", "points", "hours"]));
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["role", "points", "hours"]))
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["points", "updatedAt"])
+          && (pairedQrRedemption(userId, "points-1", 1)
+            || pairedQrRedemption(userId, "points-5", 5)
+            || pairedQrRedemption(userId, "points-10", 10)
+            || pairedQrRedemption(userId, "points-20", 20)
+            || pairedQrRedemption(userId, "points-50", 50)));
+      allow delete: if isAdmin();
+
+      match /qrRedemptions/{codeId} {
+        function qrCodePath() {
+          return /databases/$(database)/documents/qrCodes/$(codeId);
+        }
+
+        function validPointsCode() {
+          return exists(qrCodePath())
+            && get(qrCodePath()).data.type == "moubadir-points"
+            && get(qrCodePath()).data.active == true
+            && get(qrCodePath()).data.token == request.resource.data.token
+            && get(qrCodePath()).data.points == request.resource.data.points
+            && ((codeId == "points-1" && request.resource.data.points == 1)
+              || (codeId == "points-5" && request.resource.data.points == 5)
+              || (codeId == "points-10" && request.resource.data.points == 10)
+              || (codeId == "points-20" && request.resource.data.points == 20)
+              || (codeId == "points-50" && request.resource.data.points == 50));
+        }
+
+        allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && !exists(/databases/$(database)/documents/users/$(userId)/qrRedemptions/$(codeId))
+          && request.resource.data.keys().hasOnly(["type", "userId", "qrCodeId", "points", "token", "createdAt"])
+          && request.resource.data.type == "moubadir-points-redemption"
+          && request.resource.data.userId == userId
+          && request.resource.data.qrCodeId == codeId
+          && request.resource.data.token is string
+          && request.resource.data.createdAt is timestamp
+          && validPointsCode();
+        allow update, delete: if false;
+      }
+    }
+
+    match /qrCodes/{codeId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(["type", "points", "token", "active", "createdBy", "createdAt"])
+        && request.resource.data.type == "moubadir-points"
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 32
+        && request.resource.data.active is bool
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && ((codeId == "points-1" && request.resource.data.points == 1)
+          || (codeId == "points-5" && request.resource.data.points == 5)
+          || (codeId == "points-10" && request.resource.data.points == 10)
+          || (codeId == "points-20" && request.resource.data.points == 20)
+          || (codeId == "points-50" && request.resource.data.points == 50));
       allow delete: if isAdmin();
     }
 
@@ -74,7 +142,30 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["votes", "supportedBy"])
         || isAdmin();
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.authorId == request.auth.uid);
+
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if signedIn()
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.keys().hasOnly(["authorId", "authorName", "text", "createdAt"])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000;
+        allow update: if signedIn()
+          && resource.data.authorId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["text", "updatedAt"])
+          && request.resource.data.keys().hasOnly(["authorId", "authorName", "text", "createdAt", "updatedAt"])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000;
+        allow delete: if isAdmin()
+          || (signedIn()
+            && (resource.data.authorId == request.auth.uid
+              || (exists(/databases/$(database)/documents/suggestions/$(suggestionId))
+                && get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.authorId == request.auth.uid)));
+      }
     }
 
     match /certificates/{certificateId} {

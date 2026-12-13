@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import moubadirLogo from "../../LOGO.png";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { AuthProvider } from "@/context/AuthContext";
 import { ThemeProvider } from "@/context/ThemeContext";
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
     description: "The community volunteering platform for Algeria.",
     type: "website",
     locale: "en_US",
-    images: ["/logo.jpg"],
+    images: [moubadirLogo.src],
   },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true } },
 };

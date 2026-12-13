@@ -1,25 +1,46 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, ChevronDown, Home, LogOut, Medal, Moon, Settings, Smartphone, Sun, Trash2, UserRound } from "lucide-react";
+import { Bell, Camera, ChevronDown, Home, LogOut, Medal, Moon, Settings, Smartphone, Sun, Trash2, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import moubadirLogo from "../../LOGO.png";
 import { addDoc, collection, doc, onSnapshot, orderBy, query, runTransaction, serverTimestamp, where, writeBatch } from "firebase/firestore";
 import { db, firebaseEnabled } from "@/lib/firebase";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useTheme } from "@/context/ThemeContext";
-import LanguagePicker from "@/components/LanguagePicker";
 import AnimatedButton from "@/components/AnimatedButton";
 import OpportunityCard from "@/components/OpportunityCard";
 import DigitalVolunteerCard from "@/components/DigitalVolunteerCard";
+import InstitutionalTopbar from "@/components/InstitutionalTopbar";
+import SuggestionCard from "@/components/SuggestionCard";
+import QrScannerModal from "@/components/QrScannerModal";
 import { isPlatformAdmin } from "@/lib/admin";
+import ministryLogo from "../../leadr.png";
+import youthLeadersLogo from "../../DZ_young.png";
+import youthCenterLogo from "../../dar_chabab.png";
 
 const demoOpportunities = (t) => [
   { id:"1", title:t("ui.dashboard.demoCleanup"), category:t("ui.dashboard.demoEnvironment"), location:t("ui.dashboard.demoSoukAhras"), date:"2026-11-28", spots:18, image:"https://images.unsplash.com/photo-1532996122724-e3c354a0b15b?auto=format&fit=crop&w=900&q=80", isFull:false },
   { id:"2", title:t("ui.dashboard.demoChildren"), category:t("ui.dashboard.demoEducation"), location:t("ui.dashboard.demoAnnaba"), date:"2026-12-05", spots:0, image:"https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?auto=format&fit=crop&w=900&q=80", isFull:true },
   { id:"3", title:t("ui.dashboard.demoFood"), category:t("ui.dashboard.demoRelief"), location:t("ui.dashboard.demoConstantine"), date:"2026-12-12", spots:32, image:"https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=900&q=80", isFull:false }
 ];
+
+const qrFeedbackCopy = {
+  ar: { scan:"ماسح QR", processing:"جارٍ التحقق من الرمز وإضافة النقاط...", invalid:"رمز QR غير صالح أو غير مفعّل.", duplicate:"تم استرداد هذا الرمز مسبقاً ولا يمكن استخدامه مرة أخرى.", success:"تمت إضافة {points} نقطة إلى رصيدك.", unavailable:"استرداد النقاط متاح عند الاتصال بقاعدة Firestore.", failed:"تعذر إضافة النقاط. حاول مجدداً." },
+  en: { scan:"Scan QR", processing:"Verifying the code and adding points...", invalid:"This QR code is invalid or inactive.", duplicate:"You have already redeemed this code.", success:"{points} points were added to your balance.", unavailable:"Point redemption requires a Firestore connection.", failed:"Unable to add points. Please try again." },
+  fr: { scan:"Scanner QR", processing:"Vérification du code et ajout des points...", invalid:"Ce code QR est invalide ou inactif.", duplicate:"Vous avez déjà utilisé ce code.", success:"{points} points ont été ajoutés à votre solde.", unavailable:"L’échange de points nécessite une connexion Firestore.", failed:"Impossible d’ajouter les points. Réessayez." },
+};
+
+const getInitiativeTimestamp = (initiative) => {
+  const date = initiative.date?.toDate?.() || (initiative.date ? new Date(initiative.date) : null);
+  const dateTimestamp = date?.getTime?.();
+  if (Number.isFinite(dateTimestamp) && dateTimestamp > 0) return dateTimestamp;
+  const createdAt = initiative.createdAt?.toDate?.() || (initiative.createdAt ? new Date(initiative.createdAt) : null);
+  const createdTimestamp = createdAt?.getTime?.();
+  return Number.isFinite(createdTimestamp) ? createdTimestamp : 0;
+};
 
 const compressChallengeImage = (file, t) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -57,7 +78,7 @@ const compressChallengeImage = (file, t) => new Promise((resolve, reject) => {
 
 export default function Dashboard() {
   const { user, profile, logout, deleteAccount } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const [opportunities, setOpportunities] = useState([]);
   const displayedOpportunities = firebaseEnabled ? opportunities : demoOpportunities(t);
@@ -83,7 +104,7 @@ export default function Dashboard() {
       isFull:true,
       isCompleted:true,
       isHidden:false,
-      image:record.images?.[0] || "/logo.jpg",
+      image:record.images?.[0] || moubadirLogo.src,
       images:record.images || [],
       description:record.description,
       achievementReport:record.achievementReport,
@@ -91,9 +112,10 @@ export default function Dashboard() {
       participants:record.taggedVolunteers || [],
       completedInitiativeId:record.id,
     }));
-  const completedInitiatives = [...publicCompletedInitiatives, ...legacyCompletedInitiatives];
+  const completedInitiatives = [...publicCompletedInitiatives, ...legacyCompletedInitiatives]
+    .sort((left, right) => getInitiativeTimestamp(right) - getInitiativeTimestamp(left));
   const visibleUpcomingOpportunities = showAllOpportunities ? upcomingOpportunities : upcomingOpportunities.slice(0, 4);
-  const visibleCompletedInitiatives = showAllCompleted ? completedInitiatives : completedInitiatives.slice(0, 4);
+  const visibleCompletedInitiatives = showAllCompleted ? completedInitiatives : completedInitiatives.slice(0, 3);
   const [monthlyWinners, setMonthlyWinners] = useState([]);
   const [privateNotifications, setPrivateNotifications] = useState([]);
   const [broadcastNotifications, setBroadcastNotifications] = useState([]);
@@ -115,12 +137,20 @@ export default function Dashboard() {
   const [challengeDate, setChallengeDate] = useState("");
   const [challengeImages, setChallengeImages] = useState([]);
   const [challengeError, setChallengeError] = useState("");
+  const [challengeOpen, setChallengeOpen] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [qrFeedback, setQrFeedback] = useState(null);
   const [mobilePreview, setMobilePreview] = useState(false);
   const [activeView, setActiveView] = useState("home");
   const [isAdmin] = useState(() => isPlatformAdmin(user, profile));
   const now = new Date();
   const monthId = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const userId = user?.uid;
+  const publishedSuggestions = suggestions
+    .filter((suggestion) => suggestion.status === "approved" || !suggestion.status)
+    .sort((left, right) => (right.createdAt?.toDate?.().getTime() || 0) - (left.createdAt?.toDate?.().getTime() || 0));
+  const addChallengeLabel = language === "fr" ? "Ajouter un défi" : language === "en" ? "Add challenge" : "إضافة تحدي";
+  const qrCopy = qrFeedbackCopy[language] || qrFeedbackCopy.ar;
   useEffect(() => {
     window.sessionStorage.removeItem("moubadir-profile-notice");
   }, []);
@@ -186,8 +216,9 @@ export default function Dashboard() {
     const registrationsUnsub = onSnapshot(collection(db, "registrations"), (snap) =>
       setLiveStats((current) => ({ ...current, impact: snap.size }))
     );
-    const suggestionsUnsub = onSnapshot(query(collection(db, "suggestions"), orderBy("votes", "desc")), (snap) =>
-      setSuggestions(snap.docs.map((item) => ({ id:item.id, ...item.data() })))
+    const suggestionsUnsub = onSnapshot(collection(db, "suggestions"), (snap) =>
+      setSuggestions(snap.docs.map((item) => ({ id:item.id, ...item.data() }))),
+      (error) => setNotificationError(error.message)
     );
     const challengesUnsub = onSnapshot(query(collection(db, "weeklyChallenges"), orderBy("createdAt", "desc")), (snap) =>
       setWeeklyChallenges(snap.docs.map((item) => ({ id:item.id, ...item.data() })))
@@ -318,6 +349,7 @@ export default function Dashboard() {
       setChallengeDate("");
       setChallengeImages([]);
       setChallengeProof("");
+      setChallengeOpen(false);
     } catch (error) {
       setChallengeError(error.message || t("ui.dashboard.challengeSubmitError"));
     }
@@ -366,22 +398,86 @@ export default function Dashboard() {
     });
   };
 
+  const redeemQrPoints = async (rawValue) => {
+    setQrScannerOpen(false);
+    setQrFeedback({ type:"info", text:qrCopy.processing });
+    try {
+      if (!user?.uid || !profile) throw new Error(qrCopy.invalid);
+      if (!firebaseEnabled) throw new Error(qrCopy.unavailable);
+      let payload;
+      try {
+        payload = JSON.parse(rawValue);
+      } catch {
+        throw new Error(qrCopy.invalid);
+      }
+      const allowedPoints = [1, 5, 10, 20, 50];
+      if (
+        payload?.type !== "moubadir-points"
+        || payload.version !== 1
+        || !allowedPoints.includes(payload.points)
+        || payload.codeId !== `points-${payload.points}`
+        || typeof payload.token !== "string"
+      ) {
+        throw new Error(qrCopy.invalid);
+      }
+
+      const userRef = doc(db, "users", user.uid);
+      const redemptionRef = doc(db, "users", user.uid, "qrRedemptions", payload.codeId);
+      await runTransaction(db, async (transaction) => {
+        const [userSnapshot, redemptionSnapshot] = await Promise.all([
+          transaction.get(userRef),
+          transaction.get(redemptionRef),
+        ]);
+        if (!userSnapshot.exists()) throw new Error(qrCopy.invalid);
+        if (redemptionSnapshot.exists()) throw new Error(qrCopy.duplicate);
+        const currentPoints = Number(userSnapshot.data().points || 0);
+        transaction.update(userRef, {
+          points:currentPoints + payload.points,
+          updatedAt:serverTimestamp(),
+        });
+        transaction.set(redemptionRef, {
+          type:"moubadir-points-redemption",
+          userId:user.uid,
+          qrCodeId:payload.codeId,
+          points:payload.points,
+          token:payload.token,
+          createdAt:serverTimestamp(),
+        });
+      });
+      setQrFeedback({
+        type:"success",
+        text:qrCopy.success.replace("{points}", String(payload.points)),
+      });
+    } catch (error) {
+      console.error("Unable to redeem QR points.", error);
+      const message = error.code === "permission-denied" ? qrCopy.invalid : error.message || qrCopy.failed;
+      setQrFeedback({ type:"error", text:message });
+    }
+  };
+
   return (
-    <div className={`app-shell${mobilePreview ? " is-mobile-preview" : ""}`}>
+    <div className={`app-shell${mobilePreview ? " is-mobile-preview" : ""}`} id="top">
+      <InstitutionalTopbar />
       <header className="navbar">
-        <Link href="/" className="nav-logo"><Image src="/logo.jpg" alt="Rise & Lead" width={62} height={62} /></Link>
-        <nav>
+        <Link href="/" className="nav-brand"><Image src={moubadirLogo} alt="" width={54} height={54} /><strong>مبادر</strong></Link>
+        <nav aria-label={t("suggestions.mainNavigation")}>
           <Link href="/" className={activeView === "home" ? "active" : ""} onClick={navigateHome}><Home size={17} />{t("common.home")}</Link>
           <Link href="/#opportunities" onClick={navigateToSection("opportunities")}>{t("ui.dashboard.latest")}</Link>
           <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={navigateToCard}>{t("ui.dashboard.myCard")}</Link>
           <Link href="/settings">{t("ui.dashboard.settings")}</Link>
-          {isAdmin && <Link href="/admin">{t("ui.dashboard.admin")}</Link>}
         </nav>
         <div className="nav-actions">
+          {user?.uid && profile && (
+            <button type="button" className="icon-button qr-scan-trigger" onClick={() => {
+              setQrFeedback(null);
+              setQrScannerOpen(true);
+            }} aria-label={qrCopy.scan}>
+              <Camera size={19} /><b>{qrCopy.scan}</b>
+            </button>
+          )}
           <button type="button" className="icon-button mobile-preview-toggle" onClick={() => setMobilePreview((value) => !value)} aria-pressed={mobilePreview} aria-label={mobilePreview ? t("ui.dashboard.stopPreview") : t("ui.dashboard.previewMobile")}>
             <Smartphone size={19} /><span className="mobile-preview-label">{mobilePreview ? t("ui.dashboard.normalView") : t("ui.dashboard.previewMobile")}</span>
           </button>
-          <LanguagePicker compact />
           <button className="icon-button theme-toggle" onClick={toggleTheme} aria-label={theme === "dark" ? t("ui.dashboard.lightMode") : t("ui.dashboard.darkMode")}>
             {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
           </button>
@@ -441,6 +537,7 @@ export default function Dashboard() {
                   </div>
                 )}
                 <Link href="/settings" onClick={() => setProfileMenuOpen(false)}>{t("ui.dashboard.editSettings")}</Link>
+                {isAdmin && <Link href="/admin" onClick={() => setProfileMenuOpen(false)}>{t("ui.dashboard.admin")}</Link>}
                 <button type="button" onClick={logout}><LogOut size={16} />{t("ui.dashboard.logout")}</button>
                 <button
                   type="button"
@@ -466,6 +563,7 @@ export default function Dashboard() {
         </main>
       ) : (
         <main className="dashboard">
+          {qrFeedback && <p className={`qr-feedback ${qrFeedback.type}`} role="status">{qrFeedback.text}</p>}
           {profileNotice && <p className="profile-save-warning" role="status">{profileNotice}</p>}
           <section className="hero-section">
             <div className="hero-banner">
@@ -517,9 +615,9 @@ export default function Dashboard() {
 
         <section id="completed-opportunities" className="opportunities completed-opportunities">
           <div className="section-heading"><div><span>{t("ui.dashboard.participationMakesDifference")}</span><h2>{t("ui.admin.completedInitiatives")}</h2></div>
-            {completedInitiatives.length > 4 && (
+            {completedInitiatives.length > 3 && (
               <button type="button" className="section-show-all" onClick={() => setShowAllCompleted((value) => !value)}>
-                {showAllCompleted ? t("ui.dashboard.showLess") : t("ui.dashboard.showAll")}
+                {showAllCompleted ? t("ui.dashboard.showLess") : t("suggestions.more")}
               </button>
             )}
           </div>
@@ -535,8 +633,15 @@ export default function Dashboard() {
         <section className="suggestions-section challenge-section">
           <div className="section-heading">
             <div><span>{t("ui.dashboard.weeklyEyebrow")}</span><h2>{t("ui.dashboard.weeklyChallenge")}</h2></div>
+            <button type="button" className="animated-button" onClick={() => setChallengeOpen(true)}>{addChallengeLabel}</button>
           </div>
-          <form onSubmit={submitChallenge} className="suggestion-form">
+          {challengeOpen && (
+          <div className="modal-backdrop challenge-modal-backdrop" role="presentation" onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setChallengeOpen(false);
+          }}>
+          <form onSubmit={submitChallenge} className="opportunity-modal challenge-modal">
+            <button type="button" className="modal-close" onClick={() => setChallengeOpen(false)} aria-label={t("suggestions.cancelEdit")}>×</button>
+            <h2>{addChallengeLabel}</h2>
             <input value={challengeTitle} onChange={(event) => setChallengeTitle(event.target.value)} placeholder={t("ui.dashboard.challengeTitle")} required />
             <input type="date" value={challengeDate} onChange={(event) => setChallengeDate(event.target.value)} required />
             <input type="file" accept="image/*" multiple required onChange={async (event) => {
@@ -557,6 +662,8 @@ export default function Dashboard() {
             <input value={challengeProof} onChange={(event) => setChallengeProof(event.target.value)} placeholder={t("ui.dashboard.proofPlaceholder")} />
             <AnimatedButton type="submit">{t("ui.dashboard.submitProof")}</AnimatedButton>
           </form>
+          </div>
+          )}
           {challengeError && <p className="form-error" role="alert">{challengeError}</p>}
           {challengeSubmissions.map((item) => (
             <p className="challenge-status" key={item.id}>
@@ -566,71 +673,125 @@ export default function Dashboard() {
           <div className="weekly-challenge-grid">
             {weeklyChallenges
               .filter((challenge) => challenge.status === "approved" || !challenge.status)
+              .slice(0, 3)
               .map((challenge) => (
               <article className="weekly-challenge-card" key={challenge.id}>
                 <h3>{challenge.challengeTitle}</h3>
                 <p>{challenge.userName} · {challenge.wilaya || t("ui.dashboard.algeria")} · {challenge.challengeDate}</p>
                 <div>{(challenge.images || []).map((image, index) => <Image key={index} src={image} alt={`${t("ui.dashboard.challengePhotoAlt")} ${challenge.challengeTitle}`} width={140} height={100} unoptimized />)}</div>
+                <div className="challenge-more">
+                  <Link href="/challenges" className="section-show-all">{t("suggestions.more")}</Link>
+                </div>
               </article>
             ))}
           </div>
         </section>
 
-        <section className="suggestions-section">
-          <div className="section-heading"><div><span>{t("ui.dashboard.suggestionEyebrow")}</span><h2>{t("ui.dashboard.suggestionTitle")}</h2></div><button type="button" className="animated-button" onClick={() => setSuggestionOpen((open) => !open)}>{t("ui.dashboard.newSuggestion")}</button></div>
+        <section id="suggestions" className="suggestions-section">
+          <div className="section-heading">
+            <div><span>{t("ui.dashboard.suggestionEyebrow")}</span><h2>{t("ui.dashboard.suggestionTitle")}</h2></div>
+            <div className="suggestion-heading-actions">
+              <Link href="/suggestions" className="section-show-all">{t("suggestions.more")}</Link>
+              <button type="button" className="animated-button" onClick={() => setSuggestionOpen((open) => !open)}>{t("ui.dashboard.newSuggestion")}</button>
+            </div>
+          </div>
           {suggestionOpen && (
             <form onSubmit={submitSuggestion} className="suggestion-form">
               <input value={suggestionTitle} onChange={(event) => setSuggestionTitle(event.target.value)} placeholder={t("ui.dashboard.suggestionPlaceholder")} required />
               <AnimatedButton type="submit">{t("ui.dashboard.publishSuggestion")}</AnimatedButton>
             </form>
           )}
-          <div className="suggestion-grid">
-            {suggestions
-              .filter((suggestion) => suggestion.authorId === userId || suggestion.status === "approved" || !suggestion.status)
-              .map((suggestion) => (
-              <article className="suggestion-card" key={suggestion.id}>
-                <div className="suggestion-author">
-                  {suggestion.authorPhoto
-                    ? <Image src={suggestion.authorPhoto} alt="" width={38} height={38} unoptimized />
-                    : <span>{suggestion.authorName?.[0] || "م"}</span>}
-                  <div><strong>{suggestion.authorName || t("ui.dashboard.volunteer")}</strong><small>{suggestion.authorWilaya || t("ui.dashboard.volunteerLocationUnknown")}</small></div>
-                </div>
-                <h3>{suggestion.title}</h3>
-                {suggestion.authorId === userId && suggestion.status && suggestion.status !== "approved" && (
-                  <p className="challenge-status">
-                    {suggestion.status === "rejected" ? t("ui.admin.rejected") : t("ui.admin.pendingApproval")}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => voteSuggestion(suggestion)}
-                  disabled={suggestion.status === "pending" || suggestion.status === "rejected" || suggestion.supportedBy?.includes(userId)}
-                >
-                  {suggestion.status === "pending" ? t("ui.admin.pendingApproval")
-                    : suggestion.status === "rejected" ? t("ui.admin.rejected")
-                      : suggestion.supportedBy?.includes(userId) ? t("ui.dashboard.supported")
-                        : `${t("ui.dashboard.support")} • ${suggestion.votes || 0}`}
-                </button>
-              </article>
-            ))}
-          </div>
+          {publishedSuggestions.length > 0 ? (
+            <div className="suggestion-grid">
+              {publishedSuggestions.slice(0, 3).map((suggestion) => (
+                <SuggestionCard
+                  key={suggestion.id}
+                  suggestion={suggestion}
+                  userId={userId}
+                  userName={`${profile?.name || ""} ${profile?.surname || ""}`.trim()}
+                  isAdmin={isAdmin}
+                  t={t}
+                  onVote={voteSuggestion}
+                  onDeleted={(id) => setSuggestions((items) => items.filter((item) => item.id !== id))}
+                />
+              ))}
+            </div>
+          ) : <p className="empty-section">{t("suggestions.empty")}</p>}
         </section>
         </main>
       )}
 
-      <footer>
-        <Image src="/logo.jpg" alt="Rise & Lead" width={48} height={48} />
-        <p>Copyright © 2026 by Ayan</p>
-        <div><Link href="/policies">{t("ui.dashboard.footerPolicies")}</Link><Link href="/contact">{t("ui.dashboard.contact")}</Link></div>
+      <footer className="site-footer">
+        <div className="footer-main">
+          <section className="footer-brand">
+            <Image src={moubadirLogo} alt="مبادر" width={74} height={100} />
+            <p>{t("footer.platformDescription")}</p>
+          </section>
+          <section className="footer-link-column">
+            <h2>{t("footer.institutions")}</h2>
+            <span>{t("brand.republic")}</span>
+            <span>{t("brand.ministry")}</span>
+            <span>{t("brand.youthOffice")}</span>
+            <span>{t("brand.youthLeaders")}</span>
+            <span>{t("brand.youthCenter")}</span>
+          </section>
+          <section className="footer-link-column">
+            <h2>{t("footer.platformLinks")}</h2>
+            <Link href="/">{t("common.home")}</Link>
+            <Link href="/#opportunities">{t("ui.dashboard.latest")}</Link>
+            <Link href="/suggestions">{t("suggestions.allTitle")}</Link>
+            <Link href="/policies">{t("ui.dashboard.footerPolicies")}</Link>
+            <Link href="/contact">{t("ui.dashboard.contact")}</Link>
+          </section>
+          <section className="footer-social-column">
+            <h2>{t("footer.followUs")}</h2>
+            <p>{t("footer.socialDescription")}</p>
+            <div className="footer-social-links">
+              <a href="https://www.facebook.com/share/1E7PAArLo5/" target="_blank" rel="noreferrer" aria-label="Facebook">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  <path d="M13.5 21v-8h2.7l.4-3.1h-3.1v-2c0-.9.3-1.5 1.6-1.5h1.7V3.6c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3v2.1H7.3V13h2.8v8h3.4Z" />
+                </svg>
+              </a>
+              <a href="https://www.instagram.com/_moubadir?bqrl=MXhrZno5eTVldXY1NA==" target="_blank" rel="noreferrer" aria-label="Instagram">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="5" />
+                  <circle cx="12" cy="12" r="4" />
+                  <circle cx="18" cy="6" r="1" fill="currentColor" stroke="none" />
+                </svg>
+              </a>
+            </div>
+          </section>
+        </div>
+        <section className="footer-partners">
+          <h2>{t("footer.partners")}</h2>
+          <div className="footer-partner-logos">
+            <div className="footer-partner-logo">
+              <Image src={ministryLogo} alt={t("brand.ministry")} width={66} height={66} />
+              <span>{t("brand.ministry")}</span>
+            </div>
+            <div className="footer-partner-logo">
+              <Image src={youthLeadersLogo} alt={t("brand.youthLeaders")} width={66} height={66} />
+              <span>{t("brand.youthLeaders")}</span>
+            </div>
+            <div className="footer-partner-logo">
+              <Image src={youthCenterLogo} alt={t("brand.youthCenter")} width={66} height={66} />
+              <span>{t("brand.youthCenter")}</span>
+            </div>
+          </div>
+        </section>
+        <div className="footer-bottom">
+          <p>© 2026 مبادر · Copyright by Ayan</p>
+          <button type="button" onClick={() => window.scrollTo({ top:0, behavior:"smooth" })}>{t("footer.backToTop")} ↑</button>
+        </div>
       </footer>
 
-      <nav className="bottom-nav" style={{ gridTemplateColumns:`repeat(${isAdmin ? 5 : 4}, minmax(0, 1fr))` }}>
+      <nav className="bottom-nav" aria-label={t("suggestions.mainNavigation")}>
         <Link href="/" className={activeView === "home" ? "active" : ""} onClick={navigateHome}><Home /><span>{t("common.home")}</span></Link>
-        <Link href="/#completed-opportunities" onClick={navigateToSection("completed-opportunities")}><Medal /><span>{t("ui.admin.completedInitiatives")}</span></Link>
+        <Link href="/#opportunities" onClick={navigateToSection("opportunities")}><Medal /><span>{t("ui.dashboard.latest")}</span></Link>
         <Link href="#my-card" className={activeView === "my-card" ? "active" : ""} onClick={navigateToCard}><UserRound /><span>{t("ui.dashboard.myCard")}</span></Link>
         <Link href="/settings"><Settings /><span>{t("ui.dashboard.settings")}</span></Link>
-        {isAdmin && <Link href="/admin"><Settings /><span>{t("ui.dashboard.admin")}</span></Link>}
       </nav>
+      {qrScannerOpen && <QrScannerModal language={language} onClose={() => setQrScannerOpen(false)} onScan={redeemQrPoints} />}
     </div>
   );
 }
