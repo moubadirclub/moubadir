@@ -26,6 +26,7 @@ const ar = {
       date:"التاريخ",
       spots:"عدد الأماكن",
       coverPhoto:"صورة الواجهة",
+      coverPhotoUrl:"رابط صورة الواجهة",
       meetingTime:"وقت المبادرة",
       meetingPoint:"نقطة التجمع",
       meetingMap:"رابط Google Maps",
@@ -43,7 +44,7 @@ const ar = {
       tagParticipants:"الإشارة إلى المشاركين",
       volunteerSearch:"بحث بالاسم أو الرقم التسلسلي"
     },
-    placeholders:{chooseWilaya:"اختر الولاية",chooseDaira:"اختر الدائرة",chooseMunicipality:"اختر البلدية",neighborhood:"أدخل اسم الحي",meetingPoint:"اسم أو عنوان نقطة التجمع",completedPlace:"المدينة أو المكان الذي أُطلقت فيه المبادرة",category:"مثال: بيئة، تعليم، صحة",description:"اكتب وصف المبادرة",achievementReport:"اكتب تفاصيل الإنجاز والنتائج",categoryOpportunity:"اكتب تصنيف الفرصة",tagVolunteer:"@اسم المتطوع",mapsUrl:"https://maps.google.com/..."},
+    placeholders:{chooseWilaya:"اختر الولاية",chooseDaira:"اختر الدائرة",chooseMunicipality:"اختر البلدية",neighborhood:"أدخل اسم الحي",meetingPoint:"اسم أو عنوان نقطة التجمع",completedPlace:"المدينة أو المكان الذي أُطلقت فيه المبادرة",category:"مثال: بيئة، تعليم، صحة",description:"اكتب وصف المبادرة",achievementReport:"اكتب تفاصيل الإنجاز والنتائج",categoryOpportunity:"اكتب تصنيف الفرصة",tagVolunteer:"@اسم المتطوع",mapsUrl:"https://maps.google.com/...",imageUrl:"https://example.com/image.jpg"},
     actions:{chooseCover:"اختر صورة الواجهة",chooseImages:"اختر صور الإنجاز",confirmAdd:"تأكيد إضافة الفرصة",confirmPublish:"تأكيد نشر المبادرة",saveOpportunity:"حفظ الفرصة",selectAllRegistrants:"تحديد جميع المسجلين",close:"إغلاق"},
     messages:{maxImages:"يمكن رفع أربع صور كحد أقصى.",coverRequired:"اختر صورة للواجهة قبل الحفظ.",completedRequired:"أكمل العنوان والمكان وارفع صورة واحدة على الأقل.",opportunityError:"تعذر حفظ الفرصة",completedError:"تعذر حفظ المبادرة المنجزة"},
     table:{opportunity:"الفرصة",location:"الموقع",date:"التاريخ",status:"الحالة",actions:"إجراءات"},

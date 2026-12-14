@@ -26,6 +26,7 @@ const fr = {
       date:"Date",
       spots:"Places disponibles",
       coverPhoto:"Image de couverture",
+      coverPhotoUrl:"Lien de l’image de couverture",
       meetingTime:"Heure du rendez-vous",
       meetingPoint:"Point de rencontre",
       meetingMap:"Lien Google Maps",
@@ -43,7 +44,7 @@ const fr = {
       tagParticipants:"Mentionner les participants",
       volunteerSearch:"Rechercher par nom ou numéro de série"
     },
-    placeholders:{chooseWilaya:"Choisir une wilaya",chooseDaira:"Choisir une daïra",chooseMunicipality:"Choisir une commune",neighborhood:"Saisir le quartier",meetingPoint:"Nom ou adresse du point de rencontre",completedPlace:"Ville ou lieu de lancement de l’initiative",category:"Ex. environnement, éducation, santé",description:"Décrire l’initiative",achievementReport:"Décrire les travaux réalisés et leurs résultats",categoryOpportunity:"Saisir la catégorie",tagVolunteer:"@nom du bénévole",mapsUrl:"https://maps.google.com/..."},
+    placeholders:{chooseWilaya:"Choisir une wilaya",chooseDaira:"Choisir une daïra",chooseMunicipality:"Choisir une commune",neighborhood:"Saisir le quartier",meetingPoint:"Nom ou adresse du point de rencontre",completedPlace:"Ville ou lieu de lancement de l’initiative",category:"Ex. environnement, éducation, santé",description:"Décrire l’initiative",achievementReport:"Décrire les travaux réalisés et leurs résultats",categoryOpportunity:"Saisir la catégorie",tagVolunteer:"@nom du bénévole",mapsUrl:"https://maps.google.com/...",imageUrl:"https://example.com/image.jpg"},
     actions:{chooseCover:"Choisir une image de couverture",chooseImages:"Choisir les photos de réalisation",confirmAdd:"Confirmer l’ajout",confirmPublish:"Confirmer la publication",saveOpportunity:"Enregistrer l’opportunité",selectAllRegistrants:"Sélectionner tous les inscrits",close:"Fermer"},
     messages:{maxImages:"Vous pouvez téléverser jusqu’à quatre photos.",coverRequired:"Choisissez une image de couverture avant l’enregistrement.",completedRequired:"Saisissez un titre et un lieu, puis téléversez au moins une photo.",opportunityError:"Impossible d’enregistrer l’opportunité",completedError:"Impossible d’enregistrer l’initiative réalisée"},
     table:{opportunity:"Opportunité",location:"Lieu",date:"Date",status:"Statut",actions:"Actions"},

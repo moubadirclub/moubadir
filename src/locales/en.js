@@ -26,6 +26,7 @@ const en = {
       date:"Date",
       spots:"Available places",
       coverPhoto:"Cover photo",
+      coverPhotoUrl:"Cover photo URL",
       meetingTime:"Meeting time",
       meetingPoint:"Meeting point",
       meetingMap:"Google Maps link",
@@ -43,7 +44,7 @@ const en = {
       tagParticipants:"Tag participants",
       volunteerSearch:"Search by name or serial number"
     },
-    placeholders:{chooseWilaya:"Choose a wilaya",chooseDaira:"Choose a daira",chooseMunicipality:"Choose a municipality",neighborhood:"Enter neighborhood",meetingPoint:"Meeting point name or address",completedPlace:"City or place where the initiative was launched",category:"For example: environment, education, health",description:"Describe the initiative",achievementReport:"Describe the work completed and its results",categoryOpportunity:"Enter opportunity category",tagVolunteer:"@volunteer name",mapsUrl:"https://maps.google.com/..."},
+    placeholders:{chooseWilaya:"Choose a wilaya",chooseDaira:"Choose a daira",chooseMunicipality:"Choose a municipality",neighborhood:"Enter neighborhood",meetingPoint:"Meeting point name or address",completedPlace:"City or place where the initiative was launched",category:"For example: environment, education, health",description:"Describe the initiative",achievementReport:"Describe the work completed and its results",categoryOpportunity:"Enter opportunity category",tagVolunteer:"@volunteer name",mapsUrl:"https://maps.google.com/...",imageUrl:"https://example.com/image.jpg"},
     actions:{chooseCover:"Choose cover photo",chooseImages:"Choose completion photos",confirmAdd:"Confirm opportunity",confirmPublish:"Confirm publication",saveOpportunity:"Save opportunity",selectAllRegistrants:"Select all registrants",close:"Close"},
     messages:{maxImages:"You can upload up to four photos.",coverRequired:"Choose a cover photo before saving.",completedRequired:"Enter a title and location, then upload at least one photo.",opportunityError:"Unable to save opportunity",completedError:"Unable to save completed initiative"},
     table:{opportunity:"Opportunity",location:"Location",date:"Date",status:"Status",actions:"Actions"},

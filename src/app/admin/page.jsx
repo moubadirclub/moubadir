@@ -23,6 +23,15 @@ const qrSectionCopy = {
   fr:{ title:"QR", description:"Créer, télécharger et imprimer des codes QR de points." },
 };
 
+const isHttpUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 const compressImageFile = (file, t) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   const image = new window.Image();
@@ -111,7 +120,7 @@ export default function AdminPage() {
     && form.neighborhood.trim()
     && form.date
     && Number(form.spots) >= 1
-    && (imageFile || form.image)
+    && (imageFile || isHttpUrl(form.image))
     && form.startTime
     && form.meetingPoint.trim()
     && (!editingId || form.category.trim())
@@ -1223,16 +1232,29 @@ export default function AdminPage() {
                   if (!file) return;
                   setImageFile(file);
                   setImagePreview(URL.createObjectURL(file));
+                  setForm({ ...form, image:"" });
                 }}
               />
-              {(imagePreview || form.image) && (
+              {(imagePreview || isHttpUrl(form.image)) && (
                 <div className="opportunity-image-preview">
                   <Image src={imagePreview || form.image} alt={t("admin.fields.coverPhoto")} fill sizes="280px" unoptimized />
                 </div>
               )}
-              {!imagePreview && !form.image && (
+              {!imagePreview && !isHttpUrl(form.image) && (
                 <span className="opportunity-image-empty"><Upload size={20} />{t("admin.actions.chooseCover")}</span>
               )}
+            </label>
+            <label>{t("admin.fields.coverPhotoUrl")}
+              <input
+                type="url"
+                value={form.image}
+                placeholder={t("admin.placeholders.imageUrl")}
+                onChange={(event) => {
+                  setImageFile(null);
+                  setImagePreview("");
+                  setForm({ ...form, image:event.target.value });
+                }}
+              />
             </label>
             <label>{t("admin.fields.meetingTime")}
               <input type="time" value={form.startTime || ""} onChange={(e) => setForm({ ...form, startTime:e.target.value })} required />
