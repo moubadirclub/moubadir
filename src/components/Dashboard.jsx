@@ -117,6 +117,8 @@ export default function Dashboard() {
   const visibleUpcomingOpportunities = showAllOpportunities ? upcomingOpportunities : upcomingOpportunities.slice(0, 4);
   const visibleCompletedInitiatives = showAllCompleted ? completedInitiatives : completedInitiatives.slice(0, 3);
   const [monthlyWinners, setMonthlyWinners] = useState([]);
+  const [monthlyWinnerConfig, setMonthlyWinnerConfig] = useState(null);
+  const [monthlySectionVisible, setMonthlySectionVisible] = useState(true);
   const [privateNotifications, setPrivateNotifications] = useState([]);
   const [broadcastNotifications, setBroadcastNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -273,6 +275,24 @@ export default function Dashboard() {
       unsubscribeBroadcast();
       unsubscribeRegistrations();
       unsubscribeChallenges();
+    };
+  }, [userId, monthId]);
+
+  useEffect(() => {
+    if (!firebaseEnabled || !userId) return undefined;
+    const unsubscribeWinners = onSnapshot(
+      doc(db, "monthlyWinners", monthId),
+      (snapshot) => setMonthlyWinnerConfig(snapshot.exists() ? snapshot.data() : null),
+      (error) => setNotificationError(error.message)
+    );
+    const unsubscribeSettings = onSnapshot(
+      doc(db, "monthlyWinnerSettings", "current"),
+      (snapshot) => setMonthlySectionVisible(snapshot.exists() ? snapshot.data().visible !== false : true),
+      (error) => setNotificationError(error.message)
+    );
+    return () => {
+      unsubscribeWinners();
+      unsubscribeSettings();
     };
   }, [userId, monthId]);
 
@@ -567,27 +587,57 @@ export default function Dashboard() {
           {profileNotice && <p className="profile-save-warning" role="status">{profileNotice}</p>}
           <section className="hero-section">
             <div className="hero-banner">
+              <Image
+                src="/hero-banner.jpg"
+                alt=""
+                fill
+                priority
+                sizes="(max-width: 900px) 100vw, 820px"
+                className="hero-banner-image"
+              />
               <div className="hero-content">
                 <span>{t("hero.eyebrow")}</span>
                 <h1>{t("hero.title").split("\n").map((line) => <span key={line}>{line}<br /></span>)}</h1>
                 <AnimatedButton onClick={() => document.querySelector("#opportunities")?.scrollIntoView({ behavior:"smooth" })}>{t("hero.action")}</AnimatedButton>
               </div>
-              <div className="hero-art"><div className="person">▲</div><div className="art-ring" /></div>
             </div>
           </section>
-          <div className="monthly-leader digital-id-monthly">
-            <div><Medal size={20} /><h3>{t("ui.dashboard.monthlyWinners")}</h3></div>
-            {monthlyWinners.length > 0
-              ? monthlyWinners.map((winner, index) => (
-                <p key={winner.uid || winner.name}>
-                  <strong>{[t("ui.dashboard.first"), t("ui.dashboard.second"), t("ui.dashboard.third")][index]} · {winner.name || t("ui.dashboard.volunteer")}</strong>
-                  <span>{winner.points} {t("ui.dashboard.pointsUnit")}</span>
-                  <button type="button" className="certificate-download" onClick={() => downloadMonthlyCertificate(winner, [t("ui.dashboard.first"), t("ui.dashboard.second"), t("ui.dashboard.third")][index])}>{t("ui.dashboard.downloadCertificate")}</button>
-                </p>
-              ))
-              : <p className="monthly-leader-empty">{t("ui.dashboard.noScores")}</p>}
-            {monthlyWinners.length > 0 && !monthlyWinners.some((winner) => winner.uid === userId) && <p className="next-month-message">{t("ui.dashboard.betterNextTime")}</p>}
-          </div>
+          {monthlySectionVisible && (() => {
+            const winners = Array.isArray(monthlyWinnerConfig?.winners)
+              ? monthlyWinnerConfig.winners.filter((winner) => !winner.hidden)
+              : monthlyWinners;
+            const leaders = Array.isArray(monthlyWinnerConfig?.leaders)
+              ? monthlyWinnerConfig.leaders.filter((leader) => !leader.hidden)
+              : monthlyWinners;
+            const positionLabel = (position, index) => (
+              [t("ui.dashboard.first"), t("ui.dashboard.second"), t("ui.dashboard.third")][Number(position || index + 1) - 1]
+                || String(position || index + 1)
+            );
+            return (
+              <div className="monthly-leader digital-id-monthly">
+                <div><Medal size={20} /><h3>{t("ui.dashboard.monthlyWinners")}</h3></div>
+                {winners.length > 0
+                  ? winners.map((winner, index) => (
+                    <p key={winner.uid || `${winner.name}-${index}`}>
+                      <strong>{positionLabel(winner.position, index)} · {winner.name || t("ui.dashboard.volunteer")}</strong>
+                      <span>{winner.points} {t("ui.dashboard.pointsUnit")}</span>
+                      {winner.uid && <button type="button" className="certificate-download" onClick={() => downloadMonthlyCertificate(winner, positionLabel(winner.position, index))}>{t("ui.dashboard.downloadCertificate")}</button>}
+                    </p>
+                  ))
+                  : <p className="monthly-leader-empty">{t("ui.dashboard.noScores")}</p>}
+                <div className="monthly-leaders-heading"><Medal size={17} /><h3>{t("ui.dashboard.monthlyLeaders")}</h3></div>
+                {leaders.length > 0
+                  ? leaders.map((leader, index) => (
+                    <p key={leader.uid || `${leader.name}-${index}`}>
+                      <strong>{positionLabel(leader.position, index)} · {leader.name || t("ui.dashboard.volunteer")}</strong>
+                      <span>{leader.points} {t("ui.dashboard.pointsUnit")}</span>
+                    </p>
+                  ))
+                  : <p className="monthly-leader-empty">{t("ui.dashboard.noScores")}</p>}
+                {winners.length > 0 && !winners.some((winner) => winner.uid === userId) && <p className="next-month-message">{t("ui.dashboard.betterNextTime")}</p>}
+              </div>
+            );
+          })()}
 
           <section className="volunteer-strip">
           <div><span className="strip-icon"><UserRound /></span><div><b>{t("common.volunteer")}</b><p>{t("ui.dashboard.volunteerPitch")}</p></div></div>

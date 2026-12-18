@@ -11,6 +11,29 @@ import Image from "next/image";
 import Link from "next/link";
 import moubadirLogo from "../../LOGO.png";
 
+const isOpportunityFull = (opportunity) => {
+  const maxSpots = Number(opportunity.maxSpots);
+  const spots = Number(opportunity.spots);
+  const registeredCount = Number(opportunity.registeredCount ?? (
+    Number.isFinite(maxSpots) && Number.isFinite(spots)
+      ? Math.max(0, maxSpots - spots)
+      : 0
+  ));
+  const capacityReached = Number.isFinite(maxSpots)
+    && maxSpots >= 0
+    && Number.isFinite(registeredCount)
+    && registeredCount >= maxSpots;
+  const noRemainingSpots = opportunity.spots !== undefined
+    && opportunity.spots !== null
+    && Number.isFinite(spots)
+    && spots <= 0;
+  return opportunity.isFull === true
+    || opportunity.status === "full"
+    || opportunity.isRegistrationClosed === true
+    || capacityReached
+    || noRemainingSpots;
+};
+
 export default function OpportunityCard({ opportunity }) {
   const { language, t } = useLanguage();
   const { user, profile } = useAuth();
@@ -21,8 +44,7 @@ export default function OpportunityCard({ opportunity }) {
   const [completedModalOpen, setCompletedModalOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState(0);
   const [now] = useState(() => Date.now());
-  const isFull = opportunity.isFull;
-  if (opportunity.isHidden) return null;
+  const isFull = isOpportunityFull(opportunity);
   const categoryTranslations = {
     "بيئة": t("ui.opportunity.categoryEnvironment"),
     "تعليم": t("ui.extra.opportunity.categoryEducation"),
@@ -61,6 +83,8 @@ export default function OpportunityCard({ opportunity }) {
     };
   }, [completedModalOpen]);
 
+  if (opportunity.isHidden) return null;
+
   const eventDate = opportunity.date ? new Date(opportunity.date) : null;
   const within24Hours = eventDate
     && !Number.isNaN(eventDate.getTime())
@@ -79,7 +103,7 @@ export default function OpportunityCard({ opportunity }) {
   };
 
   const joinOpportunity = async () => {
-    if (!user) return;
+    if (!user || isFull) return;
     if (profile?.suspendedUntil) {
       const suspendedUntil = new Date(profile.suspendedUntil);
       if (!Number.isNaN(suspendedUntil.getTime()) && suspendedUntil.getTime() > Date.now()) {
@@ -114,30 +138,17 @@ export default function OpportunityCard({ opportunity }) {
         const opportunitySnap = await transaction.get(opportunityRef);
         if (!opportunitySnap.exists()) throw new Error("Opportunity not found");
         const opportunityData = opportunitySnap.data();
-        if (opportunityData.isFull) {
-          transaction.set(registrationRef, {
-            opportunityId: opportunity.id,
-            userId: user.uid,
-            email: user.email,
-            name: `${profile?.name || ""} ${profile?.surname || ""}`.trim(),
-            phone: profile?.phone || "",
-            wilaya: profile?.wilaya || "",
-            municipality: profile?.municipality || "",
-            daira: profile?.daira || "",
-            serialNumber: profile?.serialNumber || "",
-            attendanceStatus: "waitlist",
-            confirmed: false,
-            waitlisted: true,
-            registeredAt: serverTimestamp(),
-          });
-          setWaitlisted(true);
-          return;
-        }
+        if (isOpportunityFull(opportunityData)) throw new Error("Registration closed");
         const spots = Number(opportunityData.spots || 0);
         if (spots <= 0) throw new Error("No spots available");
+        const maxSpots = Number(opportunityData.maxSpots);
+        const registeredCount = Number(opportunityData.registeredCount ?? (
+          Number.isFinite(maxSpots) ? Math.max(0, maxSpots - spots) : 0
+        ));
         transaction.update(opportunityRef, {
           spots: spots - 1,
           isFull: spots - 1 <= 0,
+          registeredCount: registeredCount + 1,
           updatedAt: serverTimestamp(),
         });
         transaction.set(registrationRef, {
@@ -311,6 +322,7 @@ export default function OpportunityCard({ opportunity }) {
           className={opportunity.image === "/logo.jpg" ? "opportunity-logo-image" : ""}
         />
         <span>{categoryTranslations[opportunity.category] || opportunity.category || t("ui.opportunity.categoryEnvironment")}</span>
+        {isFull && <span className="opportunity-full-badge">{t("ui.opportunity.registrationComplete")}</span>}
       </div>
       <div className="opportunity-content">
         <h3>{opportunity.title}</h3>
@@ -356,8 +368,12 @@ export default function OpportunityCard({ opportunity }) {
           </div>
         )}
         {!opportunity.isCompleted && (
-          <AnimatedButton disabled={joined} onClick={joinOpportunity}>
-            {waitlisted ? t("ui.opportunity.waitlist") : isFull ? t("common.full") : joined ? t("ui.opportunity.registered") : t("common.share")}
+          <AnimatedButton
+            disabled={joined || isFull}
+            className={isFull ? "pointer-events-none opportunity-full-button" : ""}
+            onClick={joinOpportunity}
+          >
+            {isFull ? t("ui.opportunity.registrationComplete") : waitlisted ? t("ui.opportunity.waitlist") : joined ? t("ui.opportunity.registered") : t("common.share")}
           </AnimatedButton>
         )}
         {joined && within24Hours && !attendanceConfirmed && (

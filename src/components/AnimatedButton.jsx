@@ -5,6 +5,7 @@ export default function AnimatedButton({ children, disabled, className = "", typ
     <button
       type={type}
       disabled={disabled}
+      aria-disabled={disabled ? "true" : undefined}
       onClick={onClick}
       className={`animated-button ${disabled ? "is-disabled" : ""} ${className}`}
     >

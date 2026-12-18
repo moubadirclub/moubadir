@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import moubadirLogo from "../../../LOGO.png";
 import Link from "next/link";
-import { ArrowLeft, ClipboardList, Download, Eye, EyeOff, Lightbulb, Moon, Plus, QrCode, Search, ShieldCheck, Sun, Trash2, Upload, UserRound, Users, X } from "lucide-react";
-import { addDoc, collection, deleteDoc, doc, getDocs, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
+import { ArrowLeft, ClipboardList, Download, Eye, EyeOff, Lightbulb, Medal, Moon, Plus, QrCode, Search, ShieldCheck, Sun, Trash2, Upload, UserRound, Users, X } from "lucide-react";
+import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { auth, db, firebaseEnabled, storage } from "@/lib/firebase";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { sendPasswordResetEmail } from "firebase/auth";
@@ -21,6 +21,11 @@ const qrSectionCopy = {
   ar:{ title:"QR", description:"إنشاء رموز QR للنقاط وتنزيلها أو طباعتها." },
   en:{ title:"QR", description:"Create, download, and print point QR codes." },
   fr:{ title:"QR", description:"Créer, télécharger et imprimer des codes QR de points." },
+};
+
+const getCurrentMonthId = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 };
 
 const isHttpUrl = (value) => {
@@ -107,6 +112,12 @@ export default function AdminPage() {
   const [completedFormOpen, setCompletedFormOpen] = useState(false);
   const [completedForm, setCompletedForm] = useState({ title:"", description:"", achievementReport:"", location:"", category:"", date:"", time:"", taggedVolunteerIds:[] });
   const [completedImages, setCompletedImages] = useState([]);
+  const [winnerMonth, setWinnerMonth] = useState("");
+  const [monthlyWinners, setMonthlyWinners] = useState([]);
+  const [monthlyLeaders, setMonthlyLeaders] = useState([]);
+  const [monthlySectionVisible, setMonthlySectionVisible] = useState(true);
+  const [monthlyStatus, setMonthlyStatus] = useState("");
+  const [monthlyDataLoaded, setMonthlyDataLoaded] = useState(!firebaseEnabled);
 
   const isAdmin = isPlatformAdmin(user, profile);
   const qrLabels = qrSectionCopy[language] || qrSectionCopy.ar;
@@ -168,6 +179,41 @@ export default function AdminPage() {
   useEffect(() => {
     tRef.current = t;
   }, [t]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setWinnerMonth(getCurrentMonthId()));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!winnerMonth) return undefined;
+    if (!firebaseEnabled) {
+      return undefined;
+    }
+    return onSnapshot(
+      doc(db, "monthlyWinners", winnerMonth),
+      (snapshot) => {
+        const data = snapshot.exists() ? snapshot.data() : {};
+        setMonthlyWinners(Array.isArray(data.winners) ? data.winners : []);
+        setMonthlyLeaders(Array.isArray(data.leaders) ? data.leaders : []);
+        setMonthlyDataLoaded(true);
+        setMonthlyStatus("");
+      },
+      (error) => {
+        setActionError(`${tRef.current("ui.extra.admin.monthlyLoadError")}: ${error.message}`);
+        setMonthlyDataLoaded(true);
+      }
+    );
+  }, [winnerMonth]);
+
+  useEffect(() => {
+    if (!firebaseEnabled) return undefined;
+    return onSnapshot(
+      doc(db, "monthlyWinnerSettings", "current"),
+      (snapshot) => setMonthlySectionVisible(snapshot.exists() ? snapshot.data().visible !== false : true),
+      (error) => setActionError(`${tRef.current("ui.extra.admin.monthlyLoadError")}: ${error.message}`)
+    );
+  }, []);
 
   useEffect(() => {
     if (!firebaseEnabled) return;
@@ -250,6 +296,80 @@ export default function AdminPage() {
       adminEmail: user?.email || "",
       createdAt: serverTimestamp(),
     });
+  };
+
+  const updateMonthlyEntry = (listName, index, field, value) => {
+    const setEntries = listName === "winners" ? setMonthlyWinners : setMonthlyLeaders;
+    setEntries((entries) => entries.map((entry, entryIndex) => (
+      entryIndex === index ? { ...entry, [field]:value } : entry
+    )));
+  };
+
+  const addMonthlyEntry = (listName) => {
+    const setEntries = listName === "winners" ? setMonthlyWinners : setMonthlyLeaders;
+    setEntries((entries) => [...entries, {
+      name:"",
+      position:entries.length + 1,
+      points:0,
+      uid:"",
+      hidden:false,
+    }]);
+  };
+
+  const removeMonthlyEntry = (listName, index) => {
+    const setEntries = listName === "winners" ? setMonthlyWinners : setMonthlyLeaders;
+    setEntries((entries) => entries.filter((_, entryIndex) => entryIndex !== index));
+  };
+
+  const saveMonthlyWinners = async () => {
+    setMonthlyStatus("");
+    setActionError("");
+    if (!firebaseEnabled) {
+      setActionError(t("ui.extra.admin.monthlyFirebaseRequired"));
+      return;
+    }
+    const cleanEntries = (entries) => entries
+      .filter((entry) => entry.name?.trim())
+      .map((entry, index) => ({
+        name:entry.name.trim(),
+        position:Math.max(1, Number(entry.position) || index + 1),
+        points:Math.max(0, Number(entry.points) || 0),
+        uid:entry.uid?.trim() || "",
+        hidden:Boolean(entry.hidden),
+      }));
+    try {
+      await setDoc(doc(db, "monthlyWinners", winnerMonth), {
+        monthId:winnerMonth,
+        winners:cleanEntries(monthlyWinners),
+        leaders:cleanEntries(monthlyLeaders),
+        source:"manual",
+        updatedBy:user.uid,
+        updatedAt:serverTimestamp(),
+      }, { merge:true });
+      setMonthlyStatus(t("ui.extra.admin.monthlySaved"));
+    } catch (error) {
+      setActionError(`${t("ui.extra.admin.monthlySaveError")}: ${error.message}`);
+    }
+  };
+
+  const toggleMonthlySection = async () => {
+    setActionError("");
+    try {
+      const visible = !monthlySectionVisible;
+      if (firebaseEnabled) {
+        await setDoc(doc(db, "monthlyWinnerSettings", "current"), {
+          visible,
+          updatedBy:user.uid,
+          updatedAt:serverTimestamp(),
+        }, { merge:true });
+      } else {
+        throw new Error(t("ui.extra.admin.monthlyFirebaseRequired"));
+      }
+      setMonthlySectionVisible(visible);
+      setMonthlyStatus(t("ui.extra.admin.monthlySaved"));
+    } catch (error) {
+      setActionError(`${t("ui.extra.admin.monthlySaveError")}: ${error.message}`);
+    }
   };
 
   const markAttendance = async (registration, attendanceStatus) => {
@@ -941,6 +1061,7 @@ export default function AdminPage() {
               ["registrations", t("ui.admin.registrations"), t("ui.admin.registrationTools"), <ClipboardList key="icon" />],
               ["team", t("ui.admin.team"), t("ui.admin.teamTools"), <UserRound key="icon" />],
               ["challenges", t("ui.admin.challenges"), t("ui.admin.challengeTools"), <Lightbulb key="icon" />],
+              ["winners", t("ui.extra.admin.sectionWinners"), t("ui.extra.admin.monthlyAutoInfo"), <Medal key="icon" />],
               ["qr", qrLabels.title, qrLabels.description, <QrCode key="icon" />],
               ["audit", t("ui.admin.audit"), t("ui.admin.auditTools"), <ShieldCheck key="icon" />],
             ].map(([id, title, description, icon]) => (
@@ -1017,6 +1138,74 @@ export default function AdminPage() {
           ))}
         </div>
         </>}
+
+        {section === "winners" && (
+          <section className="monthly-admin-panel">
+            <div className="admin-section-head">
+              <h2>{t("ui.extra.admin.sectionWinners")}</h2>
+              <button type="button" className="export-button" onClick={toggleMonthlySection}>
+                {monthlySectionVisible ? t("ui.extra.admin.hideMonthly") : t("ui.extra.admin.showMonthly")}
+              </button>
+            </div>
+            <p className="admin-section-description">{t("ui.extra.admin.monthlyAutoInfo")}</p>
+            <label className="monthly-month-picker">
+              {t("ui.extra.admin.month")}
+              <input type="month" value={winnerMonth} onChange={(event) => {
+                setMonthlyDataLoaded(!firebaseEnabled);
+                setWinnerMonth(event.target.value);
+                setMonthlyStatus("");
+              }} />
+            </label>
+            {!monthlyDataLoaded && <p className="empty-section">{t("ui.extra.admin.monthlyLoading")}</p>}
+            <div className="monthly-editor-groups">
+              {[
+                { key:"winners", title:t("ui.extra.admin.monthlyWinners"), entries:monthlyWinners },
+                { key:"leaders", title:t("ui.extra.admin.monthlyLeaders"), entries:monthlyLeaders },
+              ].map(({ key, title, entries }) => (
+                <section className="monthly-editor-group" key={key}>
+                  <div className="admin-section-head">
+                    <h3>{title}</h3>
+                    <button type="button" className="primary-admin" onClick={() => addMonthlyEntry(key)}>
+                      <Plus size={16} />{t("ui.extra.admin.addEntry")}
+                    </button>
+                  </div>
+                  {entries.length === 0 && <p className="empty-section">{t("ui.extra.admin.monthlyEmpty")}</p>}
+                  {entries.map((entry, index) => (
+                    <div className={`monthly-entry-row ${entry.hidden ? "is-hidden" : ""}`} key={`${key}-${index}`}>
+                      <label>
+                        <span>{t("ui.extra.admin.position")}</span>
+                        <input type="number" min="1" value={entry.position || index + 1} onChange={(event) => updateMonthlyEntry(key, index, "position", event.target.value)} />
+                      </label>
+                      <label className="monthly-entry-name">
+                        <span>{t("ui.extra.admin.displayName")}</span>
+                        <input value={entry.name || ""} onChange={(event) => updateMonthlyEntry(key, index, "name", event.target.value)} />
+                      </label>
+                      <label>
+                        <span>{t("ui.extra.admin.points")}</span>
+                        <input type="number" min="0" value={entry.points ?? 0} onChange={(event) => updateMonthlyEntry(key, index, "points", event.target.value)} />
+                      </label>
+                      <label className="monthly-entry-uid">
+                        <span>UID</span>
+                        <input value={entry.uid || ""} onChange={(event) => updateMonthlyEntry(key, index, "uid", event.target.value)} />
+                      </label>
+                      <label className="monthly-entry-hidden">
+                        <input type="checkbox" checked={Boolean(entry.hidden)} onChange={(event) => updateMonthlyEntry(key, index, "hidden", event.target.checked)} />
+                        {t("ui.extra.admin.hideEntry")}
+                      </label>
+                      <button type="button" className="monthly-remove-entry" onClick={() => removeMonthlyEntry(key, index)}>
+                        <Trash2 size={16} />{t("ui.extra.admin.removeEntry")}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              ))}
+            </div>
+            {monthlyStatus && <p className="monthly-save-status" role="status">{monthlyStatus}</p>}
+            <button type="button" className="primary-admin monthly-save-button" disabled={!monthlyDataLoaded} onClick={saveMonthlyWinners}>
+              {t("ui.extra.admin.saveMonthly")}
+            </button>
+          </section>
+        )}
 
         {section === "volunteers" && <>
         <div className="admin-section-head volunteers-head"><h2>{t("ui.admin.volunteers")}</h2><button className="export-button" onClick={exportCsv}><Download size={18} />{t("ui.admin.exportCsv")}</button></div>
