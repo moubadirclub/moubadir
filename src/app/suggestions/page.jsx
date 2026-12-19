@@ -13,11 +13,14 @@ import { isPlatformAdmin } from "@/lib/admin";
 import AuthPage from "@/components/AuthPage";
 import InstitutionalTopbar from "@/components/InstitutionalTopbar";
 import SuggestionCard from "@/components/SuggestionCard";
+import { getVisibleSuggestions } from "@/lib/suggestions";
 
 export default function SuggestionsPage() {
   const { user, profile, loading } = useAuth();
   const { t } = useLanguage();
   const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(firebaseEnabled);
+  const [showAllSuggestions, setShowAllSuggestions] = useState(true);
   const [error, setError] = useState("");
   const isAdmin = isPlatformAdmin(user, profile);
   const userId = user?.uid;
@@ -26,14 +29,20 @@ export default function SuggestionsPage() {
     if (!firebaseEnabled) return undefined;
     return onSnapshot(
       collection(db, "suggestions"),
-      (snapshot) => setSuggestions(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))),
-      (loadError) => setError(loadError.message)
+      (snapshot) => {
+        setSuggestions(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        setError("");
+        setSuggestionsLoading(false);
+      },
+      (loadError) => {
+        setError(loadError.message);
+        setSuggestionsLoading(false);
+      }
     );
   }, []);
 
-  const visibleSuggestions = suggestions
-    .filter((suggestion) => isAdmin || suggestion.status === "approved" || !suggestion.status || suggestion.authorId === userId)
-    .sort((left, right) => (right.createdAt?.toDate?.().getTime() || 0) - (left.createdAt?.toDate?.().getTime() || 0));
+  const visibleSuggestions = getVisibleSuggestions(suggestions, { isAdmin, userId });
+  const displayedSuggestions = showAllSuggestions ? visibleSuggestions : visibleSuggestions.slice(0, 3);
 
   const voteSuggestion = async (suggestion) => {
     if (!firebaseEnabled || suggestion.supportedBy?.includes(userId)) return;
@@ -81,10 +90,22 @@ export default function SuggestionsPage() {
             </div>
             <Link href="/" className="animated-button">{t("suggestions.returnHome")}</Link>
           </div>
-          {error && <p className="form-error" role="alert">{error}</p>}
-          {visibleSuggestions.length > 0 ? (
+          {error && <p className="form-error" role="alert">{t("suggestions.loadError")}: {error}</p>}
+          {visibleSuggestions.length > 3 && (
+            <button
+              type="button"
+              className="section-show-all"
+              onClick={() => setShowAllSuggestions((showAll) => !showAll)}
+              aria-expanded={showAllSuggestions}
+            >
+              {showAllSuggestions ? t("ui.dashboard.showLess") : t("suggestions.more")}
+            </button>
+          )}
+          {suggestionsLoading ? (
+            <p className="empty-section" aria-live="polite">{t("suggestions.loading")}</p>
+          ) : displayedSuggestions.length > 0 ? (
             <div className="suggestion-grid">
-              {visibleSuggestions.map((suggestion) => (
+              {displayedSuggestions.map((suggestion) => (
                 <SuggestionCard
                   key={suggestion.id}
                   suggestion={suggestion}

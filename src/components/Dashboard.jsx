@@ -17,6 +17,7 @@ import InstitutionalTopbar from "@/components/InstitutionalTopbar";
 import SuggestionCard from "@/components/SuggestionCard";
 import QrScannerModal from "@/components/QrScannerModal";
 import { isPlatformAdmin } from "@/lib/admin";
+import { getVisibleSuggestions } from "@/lib/suggestions";
 import ministryLogo from "../../leadr.png";
 import youthLeadersLogo from "../../DZ_young.png";
 import youthCenterLogo from "../../dar_chabab.png";
@@ -125,6 +126,9 @@ export default function Dashboard() {
   const [notificationError, setNotificationError] = useState("");
   const [liveStats, setLiveStats] = useState({ volunteers: 0, initiatives: 0, impact: 0 });
   const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(firebaseEnabled);
+  const [suggestionsError, setSuggestionsError] = useState("");
+  const [showAllSuggestions, setShowAllSuggestions] = useState(false);
   const [suggestionOpen, setSuggestionOpen] = useState(false);
   const [suggestionTitle, setSuggestionTitle] = useState("");
   const [personalRegistrations, setPersonalRegistrations] = useState([]);
@@ -148,9 +152,7 @@ export default function Dashboard() {
   const now = new Date();
   const monthId = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   const userId = user?.uid;
-  const publishedSuggestions = suggestions
-    .filter((suggestion) => suggestion.status === "approved" || !suggestion.status)
-    .sort((left, right) => (right.createdAt?.toDate?.().getTime() || 0) - (left.createdAt?.toDate?.().getTime() || 0));
+  const visibleSuggestions = getVisibleSuggestions(suggestions, { isAdmin, userId });
   const addChallengeLabel = language === "fr" ? "Ajouter un défi" : language === "en" ? "Add challenge" : "إضافة تحدي";
   const qrCopy = qrFeedbackCopy[language] || qrFeedbackCopy.ar;
   useEffect(() => {
@@ -218,9 +220,17 @@ export default function Dashboard() {
     const registrationsUnsub = onSnapshot(collection(db, "registrations"), (snap) =>
       setLiveStats((current) => ({ ...current, impact: snap.size }))
     );
-    const suggestionsUnsub = onSnapshot(collection(db, "suggestions"), (snap) =>
-      setSuggestions(snap.docs.map((item) => ({ id:item.id, ...item.data() }))),
-      (error) => setNotificationError(error.message)
+    const suggestionsUnsub = onSnapshot(
+      collection(db, "suggestions"),
+      (snap) => {
+        setSuggestions(snap.docs.map((item) => ({ id:item.id, ...item.data() })));
+        setSuggestionsError("");
+        setSuggestionsLoading(false);
+      },
+      (error) => {
+        setSuggestionsError(error.message);
+        setSuggestionsLoading(false);
+      }
     );
     const challengesUnsub = onSnapshot(query(collection(db, "weeklyChallenges"), orderBy("createdAt", "desc")), (snap) =>
       setWeeklyChallenges(snap.docs.map((item) => ({ id:item.id, ...item.data() })))
@@ -741,7 +751,17 @@ export default function Dashboard() {
           <div className="section-heading">
             <div><span>{t("ui.dashboard.suggestionEyebrow")}</span><h2>{t("ui.dashboard.suggestionTitle")}</h2></div>
             <div className="suggestion-heading-actions">
-              <Link href="/suggestions" className="section-show-all">{t("suggestions.more")}</Link>
+              {visibleSuggestions.length > 3 && (
+                <button
+                  type="button"
+                  className="section-show-all"
+                  onClick={() => setShowAllSuggestions((showAll) => !showAll)}
+                  aria-expanded={showAllSuggestions}
+                >
+                  {showAllSuggestions ? t("ui.dashboard.showLess") : t("suggestions.more")}
+                </button>
+              )}
+              <Link href="/suggestions" className="section-show-all">{t("suggestions.allTitle")}</Link>
               <button type="button" className="animated-button" onClick={() => setSuggestionOpen((open) => !open)}>{t("ui.dashboard.newSuggestion")}</button>
             </div>
           </div>
@@ -751,9 +771,14 @@ export default function Dashboard() {
               <AnimatedButton type="submit">{t("ui.dashboard.publishSuggestion")}</AnimatedButton>
             </form>
           )}
-          {publishedSuggestions.length > 0 ? (
+          {suggestionsError && (
+            <p className="form-error" role="alert">{t("suggestions.loadError")}: {suggestionsError}</p>
+          )}
+          {suggestionsLoading ? (
+            <p className="empty-section" aria-live="polite">{t("suggestions.loading")}</p>
+          ) : visibleSuggestions.length > 0 ? (
             <div className="suggestion-grid">
-              {publishedSuggestions.slice(0, 3).map((suggestion) => (
+              {(showAllSuggestions ? visibleSuggestions : visibleSuggestions.slice(0, 3)).map((suggestion) => (
                 <SuggestionCard
                   key={suggestion.id}
                   suggestion={suggestion}
