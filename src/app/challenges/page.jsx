@@ -16,6 +16,7 @@ export default function ChallengesPage() {
   const { user, profile, loading } = useAuth();
   const { t } = useLanguage();
   const [challenges, setChallenges] = useState([]);
+  const [coreMemberIds, setCoreMemberIds] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -27,10 +28,21 @@ export default function ChallengesPage() {
     );
   }, []);
 
+  useEffect(() => {
+    if (!firebaseEnabled) return undefined;
+    return onSnapshot(
+      collection(db, "coreMembers"),
+      (snapshot) => setCoreMemberIds(snapshot.docs.map((item) => item.id)),
+      (loadError) => setError(loadError.message)
+    );
+  }, []);
+
   if (loading) return <main className="loading-screen" aria-busy="true"><div className="loading-card" /></main>;
   if (!user || !profile) return <AuthPage />;
 
-  const visibleChallenges = challenges.filter((challenge) => challenge.status === "approved" || !challenge.status);
+  const visibleChallenges = challenges
+    .filter((challenge) => challenge.status === "approved" || !challenge.status)
+    .filter((challenge) => !coreMemberIds.includes(challenge.userId));
 
   return (
     <div className="app-shell">

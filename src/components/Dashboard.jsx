@@ -29,9 +29,9 @@ const demoOpportunities = (t) => [
 ];
 
 const qrFeedbackCopy = {
-  ar: { scan:"ماسح QR", processing:"جارٍ التحقق من الرمز وإضافة النقاط...", invalid:"رمز QR غير صالح أو غير مفعّل.", duplicate:"تم استرداد هذا الرمز مسبقاً ولا يمكن استخدامه مرة أخرى.", success:"تمت إضافة {points} نقطة إلى رصيدك.", unavailable:"استرداد النقاط متاح عند الاتصال بقاعدة Firestore.", failed:"تعذر إضافة النقاط. حاول مجدداً." },
-  en: { scan:"Scan QR", processing:"Verifying the code and adding points...", invalid:"This QR code is invalid or inactive.", duplicate:"You have already redeemed this code.", success:"{points} points were added to your balance.", unavailable:"Point redemption requires a Firestore connection.", failed:"Unable to add points. Please try again." },
-  fr: { scan:"Scanner QR", processing:"Vérification du code et ajout des points...", invalid:"Ce code QR est invalide ou inactif.", duplicate:"Vous avez déjà utilisé ce code.", success:"{points} points ont été ajoutés à votre solde.", unavailable:"L’échange de points nécessite une connexion Firestore.", failed:"Impossible d’ajouter les points. Réessayez." },
+  ar: { scan:"ماسح QR", processing:"جارٍ التحقق من الرمز وإضافة النقاط...", invalid:"رمز QR غير صالح أو غير مفعّل.", duplicate:"تم استرداد هذا الرمز مسبقاً ولا يمكن استخدامه مرة أخرى.", core:"الأعضاء الأساسيون غير مؤهلين لاسترداد نقاط QR.", success:"تمت إضافة {points} نقطة إلى رصيدك.", unavailable:"استرداد النقاط متاح عند الاتصال بقاعدة Firestore.", failed:"تعذر إضافة النقاط. حاول مجدداً." },
+  en: { scan:"Scan QR", processing:"Verifying the code and adding points...", invalid:"This QR code is invalid or inactive.", duplicate:"You have already redeemed this code.", core:"Core members are not eligible to redeem QR points.", success:"{points} points were added to your balance.", unavailable:"Point redemption requires a Firestore connection.", failed:"Unable to add points. Please try again." },
+  fr: { scan:"Scanner QR", processing:"Vérification du code et ajout des points...", invalid:"Ce code QR est invalide ou inactif.", duplicate:"Vous avez déjà utilisé ce code.", core:"Les membres principaux ne peuvent pas échanger de points QR.", success:"{points} points ont été ajoutés à votre solde.", unavailable:"L’échange de points nécessite une connexion Firestore.", failed:"Impossible d’ajouter les points. Réessayez." },
 };
 
 const getInitiativeTimestamp = (initiative) => {
@@ -139,6 +139,7 @@ export default function Dashboard() {
   const [challengeProof, setChallengeProof] = useState("");
   const [challengeSubmissions, setChallengeSubmissions] = useState([]);
   const [weeklyChallenges, setWeeklyChallenges] = useState([]);
+  const [coreMembers, setCoreMembers] = useState([]);
   const [challengeTitle, setChallengeTitle] = useState("");
   const [challengeDate, setChallengeDate] = useState("");
   const [challengeImages, setChallengeImages] = useState([]);
@@ -155,6 +156,16 @@ export default function Dashboard() {
   const visibleSuggestions = getVisibleSuggestions(suggestions, { isAdmin, userId });
   const addChallengeLabel = language === "fr" ? "Ajouter un défi" : language === "en" ? "Add challenge" : "إضافة تحدي";
   const qrCopy = qrFeedbackCopy[language] || qrFeedbackCopy.ar;
+  const coreMemberIdSet = new Set(coreMembers.map((member) => member.uid));
+  const coreMemberNames = new Set(coreMembers
+    .map((member) => `${member.name || ""} ${member.surname || ""}`.trim().toLowerCase())
+    .filter(Boolean));
+  const isCoreEntrant = (entry) => coreMemberIdSet.has(entry.uid)
+    || coreMemberNames.has(String(entry.name || "").trim().toLowerCase());
+  const storedProfileTitle = String(profile?.customTitle || profile?.roleTitle || "").trim();
+  const profileTitle = storedProfileTitle && storedProfileTitle !== "متطوع"
+    ? storedProfileTitle
+    : t("ui.core.defaultTitle");
   useEffect(() => {
     window.sessionStorage.removeItem("moubadir-profile-notice");
   }, []);
@@ -214,6 +225,11 @@ export default function Dashboard() {
     const volunteersUnsub = onSnapshot(collection(db, "users"), (snap) =>
       setLiveStats((current) => ({ ...current, volunteers: snap.size }))
     );
+    const coreMembersUnsub = onSnapshot(
+      collection(db, "coreMembers"),
+      (snap) => setCoreMembers(snap.docs.map((item) => ({ uid:item.id, ...item.data() }))),
+      (error) => setNotificationError(error.message)
+    );
     const opportunitiesUnsub = onSnapshot(collection(db, "opportunities"), (snap) =>
       setLiveStats((current) => ({ ...current, initiatives: snap.size }))
     );
@@ -237,6 +253,7 @@ export default function Dashboard() {
     );
     return () => {
       volunteersUnsub();
+      coreMembersUnsub();
       opportunitiesUnsub();
       registrationsUnsub();
       suggestionsUnsub();
@@ -253,8 +270,7 @@ export default function Dashboard() {
         const winners = snapshot.docs
           .map((item) => item.data())
           .filter((item) => Number(item.points) > 0)
-          .sort((left, right) => Number(right.points) - Number(left.points))
-          .slice(0, 3);
+          .sort((left, right) => Number(right.points) - Number(left.points));
         setMonthlyWinners(winners);
       },
       handleError
@@ -348,6 +364,7 @@ export default function Dashboard() {
     event.preventDefault();
     setChallengeError("");
     try {
+      if (profile?.isCoreMember === true) throw new Error(t("ui.core.notEligibleChallenges"));
       if (!challengeTitle.trim() || !challengeDate || challengeImages.length === 0) {
         throw new Error(t("ui.dashboard.challengeRequired"));
       }
@@ -459,6 +476,7 @@ export default function Dashboard() {
           transaction.get(redemptionRef),
         ]);
         if (!userSnapshot.exists()) throw new Error(qrCopy.invalid);
+        if (userSnapshot.data().isCoreMember === true) throw new Error(qrCopy.core);
         if (redemptionSnapshot.exists()) throw new Error(qrCopy.duplicate);
         const currentPoints = Number(userSnapshot.data().points || 0);
         transaction.update(userRef, {
@@ -497,7 +515,7 @@ export default function Dashboard() {
           <Link href="/settings">{t("ui.dashboard.settings")}</Link>
         </nav>
         <div className="nav-actions">
-          {user?.uid && profile && (
+          {user?.uid && profile && profile.isCoreMember !== true && (
             <button type="button" className="icon-button qr-scan-trigger" onClick={() => {
               setQrFeedback(null);
               setQrScannerOpen(true);
@@ -505,6 +523,7 @@ export default function Dashboard() {
               <Camera size={19} /><b>{qrCopy.scan}</b>
             </button>
           )}
+          {profile?.isCoreMember === true && <span className="core-member-inline-notice" role="status">{t("ui.core.notEligibleQr")}</span>}
           <button type="button" className="icon-button mobile-preview-toggle" onClick={() => setMobilePreview((value) => !value)} aria-pressed={mobilePreview} aria-label={mobilePreview ? t("ui.dashboard.stopPreview") : t("ui.dashboard.previewMobile")}>
             <Smartphone size={19} /><span className="mobile-preview-label">{mobilePreview ? t("ui.dashboard.normalView") : t("ui.dashboard.previewMobile")}</span>
           </button>
@@ -550,6 +569,8 @@ export default function Dashboard() {
                   </div>
                   <div>
                     <strong>{profile?.name} {profile?.surname}</strong>
+                    <span>{profileTitle}</span>
+                    {profile?.isCoreMember === true && <span className="core-member-badge">{t("ui.core.memberBadge")}</span>}
                     <span>{profile?.serialNumber || "MBD-2026-0000"}</span>
                   </div>
                 </div>
@@ -614,18 +635,18 @@ export default function Dashboard() {
           </section>
           {monthlySectionVisible && (() => {
             const winners = Array.isArray(monthlyWinnerConfig?.winners)
-              ? monthlyWinnerConfig.winners.filter((winner) => !winner.hidden)
-              : monthlyWinners;
+              ? monthlyWinnerConfig.winners.filter((winner) => !winner.hidden && !isCoreEntrant(winner))
+              : monthlyWinners.filter((winner) => !isCoreEntrant(winner)).slice(0, 3);
             const leaders = Array.isArray(monthlyWinnerConfig?.leaders)
-              ? monthlyWinnerConfig.leaders.filter((leader) => !leader.hidden)
-              : monthlyWinners;
+              ? monthlyWinnerConfig.leaders.filter((leader) => !leader.hidden && !isCoreEntrant(leader))
+              : monthlyWinners.filter((leader) => !isCoreEntrant(leader)).slice(0, 3);
             const positionLabel = (position, index) => (
               [t("ui.dashboard.first"), t("ui.dashboard.second"), t("ui.dashboard.third")][Number(position || index + 1) - 1]
                 || String(position || index + 1)
             );
             return (
               <div className="monthly-leader digital-id-monthly">
-                <div><Medal size={20} /><h3>{t("ui.dashboard.monthlyWinners")}</h3></div>
+                <div><span className="monthly-winner-badge"><Medal size={20} /></span><h3>{t("ui.dashboard.monthlyWinners")}</h3></div>
                 {winners.length > 0
                   ? winners.map((winner, index) => (
                     <p key={winner.uid || `${winner.name}-${index}`}>
@@ -693,9 +714,11 @@ export default function Dashboard() {
         <section className="suggestions-section challenge-section">
           <div className="section-heading">
             <div><span>{t("ui.dashboard.weeklyEyebrow")}</span><h2>{t("ui.dashboard.weeklyChallenge")}</h2></div>
-            <button type="button" className="animated-button" onClick={() => setChallengeOpen(true)}>{addChallengeLabel}</button>
+            {profile?.isCoreMember === true
+              ? <p className="core-member-challenge-notice" role="status">{t("ui.core.notEligibleChallenges")}</p>
+              : <button type="button" className="animated-button" onClick={() => setChallengeOpen(true)}>{addChallengeLabel}</button>}
           </div>
-          {challengeOpen && (
+          {challengeOpen && profile?.isCoreMember !== true && (
           <div className="modal-backdrop challenge-modal-backdrop" role="presentation" onMouseDown={(event) => {
             if (event.target === event.currentTarget) setChallengeOpen(false);
           }}>
@@ -733,6 +756,7 @@ export default function Dashboard() {
           <div className="weekly-challenge-grid">
             {weeklyChallenges
               .filter((challenge) => challenge.status === "approved" || !challenge.status)
+              .filter((challenge) => !coreMemberIdSet.has(challenge.userId))
               .slice(0, 3)
               .map((challenge) => (
               <article className="weekly-challenge-card" key={challenge.id}>

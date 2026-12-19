@@ -1,185 +1,140 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
-import { Download, ShieldCheck } from "lucide-react";
 import moubadirLogo from "../../LOGO.png";
-import { generateVolunteerSerial, getVolunteerBadges, getVolunteerRank } from "@/lib/volunteer";
+import { auth } from "@/lib/firebase";
+import {
+  generateVolunteerSerial,
+  getVolunteerPhotoLocally,
+  getVolunteerPhotoURL,
+  getVolunteerRank,
+  subscribeToVolunteerPhoto,
+} from "@/lib/volunteer";
 import { useLanguage } from "@/context/LanguageContext";
+
+const noLocalPhotoOnServer = () => "";
 
 export default function DigitalVolunteerCard({ user, profile }) {
   const { language, t } = useLanguage();
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
-  const serialNumber = profile?.serialNumber || generateVolunteerSerial(user?.uid);
+  const [flipped, setFlipped] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState("");
+  const uid = user?.uid || profile?.uid;
+  const localPhotoSnapshot = useCallback(
+    () => getVolunteerPhotoLocally(uid, profile?.photoLocalKey),
+    [uid, profile?.photoLocalKey]
+  );
+  const localPhoto = useSyncExternalStore(
+    subscribeToVolunteerPhoto,
+    localPhotoSnapshot,
+    noLocalPhotoOnServer
+  );
+  const serialNumber = profile?.serialNumber || generateVolunteerSerial(uid);
   const rank = getVolunteerRank(profile?.points);
-  const badges = getVolunteerBadges(profile || {});
   const rankName = t(`ui.card.${rank.key}`);
-  const badgeName = (badge) => t(`ui.card.${badge.key}`);
+  const storedTitle = String(profile?.customTitle || profile?.roleTitle || "").trim();
+  const customTitle = storedTitle && storedTitle !== "متطوع"
+    ? storedTitle
+    : t("ui.core.defaultTitle");
+  const avatarUrl = localPhoto || getVolunteerPhotoURL(profile, user, auth?.currentUser);
+  const fullName = [profile?.name, profile?.surname].filter(Boolean).join(" ")
+    || user?.displayName
+    || user?.email?.split("@")[0]
+    || t("ui.card.notSpecified");
+  const initials = [profile?.name, profile?.surname].filter(Boolean).map((part) => part[0]).join("").slice(0, 2)
+    || user?.displayName?.[0]
+    || user?.email?.[0]
+    || "م";
   const birthPlace = profile?.birthPlace || profile?.municipality || profile?.wilaya || t("ui.card.notSpecified");
+  const showAvatar = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl);
   const origin = typeof window !== "undefined"
     ? window.location.origin
     : (process.env.NEXT_PUBLIC_SITE_URL || "https://moubadir.vercel.app");
   const verificationUrl = `${origin}/verify/${encodeURIComponent(serialNumber)}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=12&data=${encodeURIComponent(verificationUrl)}`;
-
   const handleTilt = (event) => {
-    if (event.pointerType === "touch" && event.touches?.length !== 1) return;
+    if (event.pointerType === "touch") return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const horizontal = (event.clientX - bounds.left) / bounds.width - 0.5;
     const vertical = (event.clientY - bounds.top) / bounds.height - 0.5;
     setTilt({ x: vertical * -4, y: horizontal * 5 });
   };
 
-  const loadImage = (src) => new Promise((resolve, reject) => {
-    const image = new window.Image();
-    image.crossOrigin = "anonymous";
-    image.onload = () => resolve(image);
-    image.onerror = reject;
-    image.src = src;
-  });
-
-  const drawRoundRect = (context, x, y, width, height, radius) => {
-    context.beginPath();
-    context.roundRect(x, y, width, height, radius);
-  };
-
-  const exportCard = async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1600;
-    canvas.height = 1000;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-
-    const gradient = context.createLinearGradient(0, 0, 1600, 1000);
-    gradient.addColorStop(0, "#ffffff");
-    gradient.addColorStop(0.58, "#f8fafc");
-    gradient.addColorStop(1, "#ecfdf5");
-    context.fillStyle = gradient;
-    drawRoundRect(context, 0, 0, 1600, 1000, 52);
-    context.fill();
-
-    context.fillStyle = "#0f172a";
-    context.font = "900 58px Arial";
-    context.textAlign = language === "ar" ? "right" : "left";
-    context.fillText(t("ui.card.title"), language === "ar" ? 1500 : 80, 120);
-
-    try {
-      const logo = await loadImage(moubadirLogo.src);
-      context.drawImage(logo, 98, 35, 90, 120);
-    } catch {
-      // The card remains valid if the local logo cannot be loaded.
-    }
-    context.textAlign = "left";
-    context.fillStyle = "#0f766e";
-    context.font = "900 42px Arial";
-    context.fillText("مُبَادِر", 258, 100);
-    context.fillStyle = "#64748b";
-    context.font = "800 22px Arial";
-    context.fillText("RISE & LEAD", 258, 142);
-
-    try {
-      const qr = await loadImage(qrUrl);
-      drawRoundRect(context, 1180, 260, 260, 260, 24);
-      context.fillStyle = "#ffffff";
-      context.fill();
-      context.drawImage(qr, 1192, 272, 236, 236);
-    } catch {
-      context.fillStyle = "#e2e8f0";
-      drawRoundRect(context, 1180, 260, 260, 260, 24);
-      context.fill();
-    }
-
-    context.textAlign = language === "ar" ? "right" : "left";
-    context.fillStyle = "#334155";
-    context.font = "700 34px Arial";
-    const details = [
-      `${t("ui.card.name")}: ${profile?.name || t("ui.card.notSpecified")}`,
-      `${t("ui.card.surname")}: ${profile?.surname || t("ui.card.notSpecified")}`,
-      `${t("ui.card.birth")}: ${profile?.birth || t("ui.card.notSpecified")}`,
-      `${t("ui.card.birthplace")}: ${birthPlace}`,
-      `${t("ui.card.serial")}: ${serialNumber}`,
-    ];
-    details.forEach((line, index) => context.fillText(line, 1110, 315 + index * 82));
-
-    if (profile?.photoURL) {
-      try {
-        const photo = await loadImage(profile.photoURL);
-        drawRoundRect(context, 80, 250, 370, 430, 34);
-        context.save();
-        context.clip();
-        context.drawImage(photo, 80, 250, 370, 430);
-        context.restore();
-      } catch {
-        context.fillStyle = "#e2e8f0";
-        drawRoundRect(context, 80, 250, 370, 430, 34);
-        context.fill();
-      }
-    } else {
-      context.fillStyle = "#e2e8f0";
-      drawRoundRect(context, 80, 250, 370, 430, 34);
-      context.fill();
-    }
-
-    context.fillStyle = "#0a2528";
-    context.fillRect(0, 860, 1600, 140);
-    context.textAlign = "center";
-    context.fillStyle = "#ffffff";
-    context.font = "800 34px Arial";
-    context.fillText("moubadir.vercel.app", 800, 946);
-
-    const link = document.createElement("a");
-    link.download = `moubadir-${serialNumber}.png`;
-    link.href = canvas.toDataURL("image/png", 1);
-    link.click();
+  const handleFlipKeyDown = (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    setFlipped((current) => !current);
   };
 
   return (
     <div className="digital-id-wrap">
-      <article
-        className="digital-id-card"
+      <div
+        className={`digital-id-flip-control${flipped ? " is-flipped" : ""}`}
         dir={language === "ar" ? "rtl" : "ltr"}
+        role="button"
+        tabIndex={0}
+        aria-label={`${fullName}. ${t("ui.card.flipCard")}`}
+        aria-pressed={flipped}
+        onClick={() => setFlipped((current) => !current)}
+        onKeyDown={handleFlipKeyDown}
         onPointerMove={handleTilt}
         onPointerLeave={() => setTilt({ x: 0, y: 0 })}
         style={{ "--card-tilt-x": `${tilt.x}deg`, "--card-tilt-y": `${tilt.y}deg` }}
       >
-        <div className="digital-id-shimmer" />
-        <header className="digital-id-header">
-          <div>
-            <ShieldCheck size={20} />
-            <h2>{t("ui.card.title")}</h2>
+        <div className="digital-id-flipper">
+          <article className="digital-id-face digital-id-front" aria-hidden={flipped}>
+          <div className="digital-id-corners" aria-hidden="true">
+            <i className="top-left" /><i className="top-right" />
+            <i className="bottom-left" /><i className="bottom-right" />
           </div>
-          <div className="digital-id-brand">
-              <div><strong>مُبَادِر</strong><span>RISE &amp; LEAD</span></div>
-              <Image src={moubadirLogo} alt={t("ui.card.brand")} width={68} height={68} />
+          <div className="digital-id-front-content">
+            <div className="digital-id-profile">
+              <div className="digital-id-avatar">
+                {showAvatar
+                  ? <Image
+                    src={avatarUrl}
+                    alt=""
+                    fill
+                    sizes="(max-width:600px) 48px, 76px"
+                    unoptimized
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedAvatarUrl(avatarUrl)}
+                  />
+                  : <span>{initials}</span>}
+              </div>
+              <div className="digital-id-profile-summary">
+                <h2>{fullName}</h2>
+                <p>{rank.icon}<span>{customTitle}</span></p>
+                {customTitle !== rankName && <small className="digital-id-rank-subtitle">{rankName}</small>}
+                {profile?.isCoreMember === true && <span className="core-member-badge">{t("ui.core.memberBadge")}</span>}
+              </div>
+            </div>
+            <dl className="digital-id-front-details">
+              <div><dt>{t("ui.card.birth")}</dt><dd>{profile?.birth || t("ui.card.notSpecified")}</dd></div>
+              <div><dt>{t("ui.card.birthplace")}</dt><dd>{birthPlace}</dd></div>
+              <div><dt>{t("ui.card.serial")}</dt><dd>{serialNumber}</dd></div>
+            </dl>
+            <div className="digital-id-front-qr">
+              <Image
+                src={qrUrl}
+                alt={`${t("ui.card.qrAlt")} ${serialNumber}`}
+                width={112}
+                height={112}
+                unoptimized
+              />
+              <span>{t("ui.card.scanToVerify")}</span>
+            </div>
           </div>
-        </header>
-        <div className="digital-id-body">
-          <div className="digital-id-photo">
-            {profile?.photoURL
-              ? <Image src={profile.photoURL} alt="" fill sizes="180px" unoptimized />
-              : <span>{profile?.name?.[0] || "م"}</span>}
-            <b className="digital-id-seal">{t("ui.card.seal")}</b>
+          </article>
+          <article className="digital-id-face digital-id-back" aria-hidden={!flipped}>
+          <div className="digital-id-corners" aria-hidden="true">
+            <i className="top-left" /><i className="top-right" />
+            <i className="bottom-left" /><i className="bottom-right" />
           </div>
-          <dl className="digital-id-details">
-            <div><dt>{t("ui.card.name")}</dt><dd>{profile?.name || t("ui.card.notSpecified")}</dd></div>
-            <div><dt>{t("ui.card.surname")}</dt><dd>{profile?.surname || t("ui.card.notSpecified")}</dd></div>
-            <div><dt>{t("ui.card.birth")}</dt><dd>{profile?.birth || t("ui.card.notSpecified")}</dd></div>
-            <div><dt>{t("ui.card.birthplace")}</dt><dd>{birthPlace}</dd></div>
-            <div><dt>{t("ui.card.serial")}</dt><dd>{serialNumber}</dd></div>
-            <div><dt>{t("ui.card.rank")}</dt><dd>{rank.icon} {rankName}</dd></div>
-          </dl>
-          <div className="digital-id-qr">
-            <Image src={qrUrl} alt={`${t("ui.card.qrAlt")} ${serialNumber}`} width={112} height={112} unoptimized />
-            <span>{t("ui.card.scanToVerify")}</span>
-          </div>
+          <Image src={moubadirLogo} alt="" width={140} height={140} className="digital-id-back-logo" />
+          </article>
         </div>
-        <div className="digital-id-badges" aria-label={t("ui.card.badges")}>
-          {badges.length ? badges.map((badge) => <span key={badge.key}>{badge.icon} {badgeName(badge)}</span>) : <span>{t("ui.card.beginning")}</span>}
-        </div>
-        <footer className="digital-id-footer">moubadir.vercel.app</footer>
-      </article>
-      <div className="digital-id-actions">
-        <button type="button" onClick={exportCard}><Download size={18} />{t("ui.card.download")}</button>
       </div>
     </div>
   );

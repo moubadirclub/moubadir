@@ -10,40 +10,7 @@ import moubadirLogo from "../../LOGO.png";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
 import locations from "@/data/algeria_locations.json";
-
-const compressImage = (file, t) => new Promise((resolve, reject) => {
-  const image = new window.Image();
-  const reader = new FileReader();
-  reader.onerror = () => reject(new Error(t("ui.auth.readImageError")));
-  reader.onload = () => {
-    image.onerror = () => reject(new Error(t("ui.auth.unsupportedImage")));
-    image.onload = () => {
-      const scale = Math.min(1, 512 / Math.max(image.width, image.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) {
-        reject(new Error(t("ui.auth.compressImageError")));
-        return;
-      }
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      let quality = 0.72;
-      let dataUrl = canvas.toDataURL("image/jpeg", quality);
-      while (dataUrl.length > 180000 && quality > 0.35) {
-        quality -= 0.08;
-        dataUrl = canvas.toDataURL("image/jpeg", quality);
-      }
-      if (dataUrl.length > 180000) {
-        reject(new Error(t("ui.auth.largeImageError")));
-        return;
-      }
-      resolve(dataUrl);
-    };
-    image.src = String(reader.result);
-  };
-  reader.readAsDataURL(file);
-});
+import { compressVolunteerPhoto } from "@/lib/volunteer";
 
 export default function AuthPage() {
   const router = useRouter();
@@ -83,6 +50,7 @@ export default function AuthPage() {
     return item.name;
   };
   const messageFor = (err) => {
+    if (err?.message === "profile/photo-storage-failed") return t("ui.settings.photoStorageError");
     if (err?.code === "auth/invalid-credential" || err?.code === "auth/wrong-password" || err?.code === "auth/user-not-found") {
       return t("ui.auth.invalidCredentials");
     }
@@ -153,13 +121,19 @@ export default function AuthPage() {
           <div className="auth-top"><Image src={moubadirLogo} alt="مبادر" width={82} height={82} priority /><LanguagePicker compact /></div>
           <h1>{t("ui.auth.photoTitle")}</h1>
           <p>{t("ui.auth.photoDescription")}</p>
+          <p className="settings-photo-note">{t("ui.settings.photoLocalNote")}</p>
           <label className="avatar-upload auth-avatar-upload">
             {photo ? <Image src={photo} alt={t("ui.auth.photoPreview")} fill sizes="120px" unoptimized /> : <Upload size={28} />}
             <input type="file" accept="image/*" onChange={async (event) => {
               const file = event.target.files?.[0];
               if (!file) return;
               try {
-                setPhoto(await compressImage(file, t));
+                setPhoto(await compressVolunteerPhoto(file, {
+                  readError: t("ui.auth.readImageError"),
+                  unsupportedError: t("ui.auth.unsupportedImage"),
+                  compressError: t("ui.auth.compressImageError"),
+                  tooLargeError: t("ui.auth.largeImageError"),
+                }));
                 setError("");
               } catch (err) {
                 setError(messageFor(err));

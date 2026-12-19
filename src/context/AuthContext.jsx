@@ -4,7 +4,12 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { auth, db, firebaseEnabled } from "@/lib/firebase";
 import { createUserWithEmailAndPassword, deleteUser, onAuthStateChanged, signInWithEmailAndPassword, signOut, updatePassword } from "firebase/auth";
 import { deleteDoc, doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
-import { generateVolunteerSerial } from "@/lib/volunteer";
+import {
+  generateVolunteerSerial,
+  getVolunteerPhotoURL,
+  getVolunteerPhotoLocally,
+  saveVolunteerPhotoLocally,
+} from "@/lib/volunteer";
 
 const AuthContext = createContext({
   user: null,
@@ -38,7 +43,9 @@ export function AuthProvider({ children }) {
     const saved = window.localStorage.getItem(DEMO_KEY);
     if (!saved) return null;
     const parsed = JSON.parse(saved);
-    return parsed.profileComplete ? parsed : null;
+    if (!parsed.profileComplete) return null;
+    const photoURL = getVolunteerPhotoLocally("demo-user", parsed.photoLocalKey);
+    return photoURL ? { ...parsed, photoURL } : parsed;
   });
   const [loading, setLoading] = useState(firebaseEnabled);
   const [registrationPending, setRegistrationPending] = useState(false);
@@ -53,14 +60,15 @@ export function AuthProvider({ children }) {
         unsubscribeProfile = onSnapshot(doc(db, "users", current.uid), (snap) => {
           if (snap.exists()) {
             const loadedProfile = snap.data();
+            const localPhoto = getVolunteerPhotoLocally(current.uid, loadedProfile.photoLocalKey);
             if (!loadedProfile.serialNumber) {
               const serialNumber = generateVolunteerSerial(current.uid);
               setDoc(doc(db, "users", current.uid), { serialNumber }, { merge: true }).catch((error) =>
                 console.error("Unable to generate volunteer serial number.", error)
               );
-              setProfile({ ...loadedProfile, serialNumber });
+              setProfile({ ...loadedProfile, ...(localPhoto ? { photoURL: localPhoto } : {}), serialNumber });
             } else {
-              setProfile(loadedProfile);
+              setProfile({ ...loadedProfile, ...(localPhoto ? { photoURL: localPhoto } : {}) });
             }
           } else {
             setProfile(null);
@@ -126,7 +134,8 @@ export function AuthProvider({ children }) {
       if (parsed.email !== email) throw new Error("بيانات الدخول غير صحيحة.");
       const demoUser = { uid: "demo-user", email };
       setUser(demoUser);
-      setProfile(parsed.profileComplete ? parsed : null);
+      const localPhoto = getVolunteerPhotoLocally(demoUser.uid, parsed.photoLocalKey);
+      setProfile(parsed.profileComplete ? { ...parsed, ...(localPhoto ? { photoURL: localPhoto } : {}) } : null);
       window.localStorage.setItem(DEMO_KEY, JSON.stringify(parsed));
       return demoUser;
     }
@@ -136,21 +145,55 @@ export function AuthProvider({ children }) {
 
   const completeProfile = async (data, account = user) => {
     if (!account) throw new Error("تعذر العثور على الحساب لإكمال الملف الشخصي.");
+    const photoURL = getVolunteerPhotoURL(data)
+      || getVolunteerPhotoURL(profile)
+      || getVolunteerPhotoURL(account)
+      || getVolunteerPhotoURL(null, auth?.currentUser);
+    const isLocalPhoto = photoURL.startsWith("data:image/");
+    const profileData = { ...data };
+    delete profileData.customTitle;
+    delete profileData.roleTitle;
+    delete profileData.isCoreMember;
+    if (isLocalPhoto) {
+      for (const field of ["photoURL", "avatarUrl", "profilePhoto", "avatar", "image"]) {
+        if (typeof profileData[field] === "string" && (
+          profileData[field].startsWith("data:image/")
+          || (profileData[field].length > 64 && /^[A-Za-z0-9+/]+={0,2}$/.test(profileData[field]))
+        )) {
+          delete profileData[field];
+        }
+      }
+    }
+    const photoRecord = isLocalPhoto
+      ? { photoLocalKey: saveVolunteerPhotoLocally(account.uid, photoURL) }
+      : photoURL
+        ? { photoURL }
+        : {};
     if (!firebaseEnabled) {
       const record = {
-        ...data,
+        ...profileData,
+        ...photoRecord,
+        ...(!profile ? {
+          customTitle: "متطوع",
+          isCoreMember: false,
+        } : {}),
         email: account.email,
         uid: account.uid,
         serialNumber: data.serialNumber || generateVolunteerSerial(account.uid),
         profileComplete: true,
       };
       window.localStorage.setItem(DEMO_KEY, JSON.stringify(record));
-      setProfile(record);
+      setProfile({ ...record, ...(isLocalPhoto ? { photoURL } : {}) });
       setRegistrationPending(false);
       return;
     }
     const record = {
-      ...data,
+      ...profileData,
+      ...photoRecord,
+      ...(!profile ? {
+        customTitle: "متطوع",
+        isCoreMember: false,
+      } : {}),
       email: account.email,
       uid: account.uid,
       serialNumber: data.serialNumber || generateVolunteerSerial(account.uid),
@@ -160,7 +203,12 @@ export function AuthProvider({ children }) {
       updatedAt: serverTimestamp(),
     };
     await setDoc(doc(db, "users", account.uid), record, { merge: true });
-    setProfile({ ...profile, ...record, updatedAt: undefined });
+    setProfile({
+      ...profile,
+      ...record,
+      ...(isLocalPhoto ? { photoURL } : {}),
+      updatedAt: undefined,
+    });
     setRegistrationPending(false);
   };
 

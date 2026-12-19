@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { collection, doc, getDoc, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, onSnapshot, query, where } from "firebase/firestore";
 import { db, firebaseEnabled } from "@/lib/firebase";
 import DigitalVolunteerCard from "@/components/DigitalVolunteerCard";
 import { useLanguage } from "@/context/LanguageContext";
@@ -13,25 +13,46 @@ export default function VolunteerPageClient({ uid }) {
 
   useEffect(() => {
     let ignore = false;
+    let unsubscribeProfile;
+    const watchProfile = (profileRef) => {
+      unsubscribeProfile = onSnapshot(
+        profileRef,
+        (snapshot) => {
+          if (!ignore) setPayload({
+            loading:false,
+            profile:snapshot.exists() ? { uid:snapshot.id, ...snapshot.data() } : null,
+          });
+        },
+        () => {
+          if (!ignore) setPayload({ loading:false, profile:null });
+        }
+      );
+    };
     const load = async () => {
       if (!firebaseEnabled) {
         if (!ignore) setPayload({ loading:false, profile:null });
         return;
       }
-      let snapshot = await getDoc(doc(db, "users", uid));
+      const profileRef = doc(db, "users", uid);
+      const snapshot = await getDoc(profileRef);
       if (!snapshot.exists()) {
         const serialMatches = await getDocs(query(collection(db, "users"), where("serialNumber", "==", uid)));
-        if (!serialMatches.empty) snapshot = serialMatches.docs[0];
+        if (serialMatches.empty) {
+          if (!ignore) setPayload({ loading:false, profile:null });
+          return;
+        }
+        watchProfile(serialMatches.docs[0].ref);
+        return;
       }
-      if (!ignore) setPayload({
-        loading:false,
-        profile:snapshot.exists() ? { uid:snapshot.id, ...snapshot.data() } : null,
-      });
+      watchProfile(profileRef);
     };
     load().catch(() => {
       if (!ignore) setPayload({ loading:false, profile:null });
     });
-    return () => { ignore = true; };
+    return () => {
+      ignore = true;
+      unsubscribeProfile?.();
+    };
   }, [uid]);
 
   return (

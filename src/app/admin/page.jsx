@@ -90,6 +90,9 @@ export default function AdminPage() {
   ]);
   const [query, setQuery] = useState("");
   const [wilayaFilter, setWilayaFilter] = useState("");
+  const [coreMembersOnly, setCoreMembersOnly] = useState(false);
+  const [memberTitleDrafts, setMemberTitleDrafts] = useState({});
+  const [savingMemberId, setSavingMemberId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [awardTarget, setAwardTarget] = useState(null);
@@ -217,11 +220,39 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (!firebaseEnabled) return;
+    const unsubscribeUsers = onSnapshot(
+      collection(db, "users"),
+      (snapshot) => {
+        const members = snapshot.docs.map((item) => ({ uid:item.id, ...item.data() }));
+        setVolunteers(members);
+        const missingClassification = snapshot.docs.filter((item) => {
+          const data = item.data();
+          return typeof data.customTitle !== "string"
+            || !data.customTitle.trim()
+            || typeof data.isCoreMember !== "boolean";
+        });
+        for (let offset = 0; offset < missingClassification.length; offset += 450) {
+          const batch = writeBatch(db);
+          missingClassification.slice(offset, offset + 450).forEach((item) => {
+            const data = item.data();
+            batch.update(doc(db, "users", item.id), {
+              customTitle:typeof data.customTitle === "string" && data.customTitle.trim()
+                ? data.customTitle.trim()
+                : (typeof data.roleTitle === "string" && data.roleTitle.trim() ? data.roleTitle.trim() : "متطوع"),
+              isCoreMember:data.isCoreMember === true,
+            });
+          });
+          batch.commit().catch((error) =>
+            setActionError(`${tRef.current("ui.extra.admin.errorLoad")}: ${error.message}`)
+          );
+        }
+      },
+      (error) => setActionError(`${tRef.current("ui.extra.admin.errorLoad")}: ${error.message}`)
+    );
     (async () => {
       try {
-        const [opportunitySnap, userSnap, registrationSnap, suggestionSnap, auditSnap, challengeSubmissionSnap, completedSnap] = await Promise.all([
+        const [opportunitySnap, registrationSnap, suggestionSnap, auditSnap, challengeSubmissionSnap, completedSnap] = await Promise.all([
           getDocs(collection(db, "opportunities")),
-          getDocs(collection(db, "users")),
           getDocs(collection(db, "registrations")),
           getDocs(collection(db, "suggestions")),
           getDocs(collection(db, "auditLogs")),
@@ -229,7 +260,6 @@ export default function AdminPage() {
           getDocs(collection(db, "completedInitiatives")),
         ]);
         setOpportunities(opportunitySnap.docs.map((item) => ({ id:item.id, ...item.data() })));
-        setVolunteers(userSnap.docs.map((item) => ({ uid:item.id, ...item.data() })));
         const opportunityMap = Object.fromEntries(opportunitySnap.docs.map((item) => [item.id, item.data().title]));
         setRegistrations(registrationSnap.docs.map((item) => ({
           id:item.id,
@@ -249,12 +279,15 @@ export default function AdminPage() {
         setActionError(`${tRef.current("ui.extra.admin.errorLoad")}: ${error.message}`);
       }
     })();
+    return () => unsubscribeUsers();
   }, []);
 
   const filtered = useMemo(() => volunteers.filter((item) => {
     const haystack = `${item.name || ""} ${item.surname || ""} ${item.email || ""}`.toLowerCase();
-    return haystack.includes(query.toLowerCase()) && (!wilayaFilter || item.wilaya === wilayaFilter);
-  }), [volunteers, query, wilayaFilter]);
+    return haystack.includes(query.toLowerCase())
+      && (!wilayaFilter || item.wilaya === wilayaFilter)
+      && (!coreMembersOnly || item.isCoreMember === true);
+  }), [volunteers, query, wilayaFilter, coreMembersOnly]);
   const localizeAuditAction = (action) => {
     const labels = {
       "إضافة مبادرة":"addInitiative",
@@ -328,6 +361,13 @@ export default function AdminPage() {
       setActionError(t("ui.extra.admin.monthlyFirebaseRequired"));
       return;
     }
+    const coreMemberIds = new Set(volunteers
+      .filter((member) => member.isCoreMember === true)
+      .map((member) => member.uid));
+    const coreMemberNames = new Set(volunteers
+      .filter((member) => member.isCoreMember === true)
+      .map((member) => `${member.name || ""} ${member.surname || ""}`.trim().toLowerCase())
+      .filter(Boolean));
     const cleanEntries = (entries) => entries
       .filter((entry) => entry.name?.trim())
       .map((entry, index) => ({
@@ -336,7 +376,8 @@ export default function AdminPage() {
         points:Math.max(0, Number(entry.points) || 0),
         uid:entry.uid?.trim() || "",
         hidden:Boolean(entry.hidden),
-      }));
+      }))
+      .filter((entry) => !coreMemberIds.has(entry.uid) && !coreMemberNames.has(entry.name.toLowerCase()));
     try {
       await setDoc(doc(db, "monthlyWinners", winnerMonth), {
         monthId:winnerMonth,
@@ -647,6 +688,59 @@ export default function AdminPage() {
     }
   };
 
+  const memberTitleValue = (item) => {
+    const storedTitle = String(item.customTitle || item.roleTitle || "").trim();
+    return storedTitle && storedTitle !== "متطوع" ? storedTitle : t("ui.core.defaultTitle");
+  };
+
+  const saveMemberTitle = async (item) => {
+    const draft = Object.prototype.hasOwnProperty.call(memberTitleDrafts, item.uid)
+      ? memberTitleDrafts[item.uid]
+      : memberTitleValue(item);
+    const customTitle = draft.trim() || "متطوع";
+    setSavingMemberId(item.uid);
+    setActionError("");
+    try {
+      if (firebaseEnabled) {
+        await updateDoc(doc(db, "users", item.uid), { customTitle });
+      }
+      setVolunteers((members) => members.map((member) => (
+        member.uid === item.uid ? { ...member, customTitle } : member
+      )));
+      setMemberTitleDrafts((drafts) => ({ ...drafts, [item.uid]:memberTitleValue({ customTitle }) }));
+    } catch (error) {
+      setActionError(`${t("ui.core.saveRoleError")}: ${error.message}`);
+    } finally {
+      setSavingMemberId("");
+    }
+  };
+
+  const toggleCoreMember = async (item) => {
+    const isCoreMember = item.isCoreMember !== true;
+    setActionError("");
+    try {
+      if (firebaseEnabled) {
+        const batch = writeBatch(db);
+        batch.update(doc(db, "users", item.uid), { isCoreMember });
+        const coreMemberRef = doc(db, "coreMembers", item.uid);
+        if (isCoreMember) {
+          batch.set(coreMemberRef, {
+            uid:item.uid,
+            name:item.name || "",
+            surname:item.surname || "",
+          });
+        }
+        else batch.delete(coreMemberRef);
+        await batch.commit();
+      }
+      setVolunteers((members) => members.map((member) => (
+        member.uid === item.uid ? { ...member, isCoreMember } : member
+      )));
+    } catch (error) {
+      setActionError(`${t("ui.core.saveCoreError")}: ${error.message}`);
+    }
+  };
+
   const awardPoints = async (event) => {
     event.preventDefault();
     const points = Number(awardAmount);
@@ -725,11 +819,14 @@ export default function AdminPage() {
           });
           transaction.update(registrationRef, { confirmed:true, certificateId, confirmedAt:serverTimestamp() });
           if (userSnap.exists()) {
-            transaction.update(userRef, {
-              points:Number(userData.points || 0) + 10,
+            const userUpdate = {
               hours:Number(userData.hours || 0) + 2,
               updatedAt:serverTimestamp(),
-            });
+            };
+            if (userData.isCoreMember !== true) {
+              userUpdate.points = Number(userData.points || 0) + 10;
+            }
+            transaction.update(userRef, userUpdate);
           }
         });
       }
@@ -997,6 +1094,9 @@ export default function AdminPage() {
           if (status === "approved" && !userSnap?.exists()) {
             throw new Error(t("ui.admin.profileMissing"));
           }
+          if (status === "approved" && userSnap.data().isCoreMember === true) {
+            throw new Error(t("ui.core.notEligibleChallenges"));
+          }
 
           const review = {
             status,
@@ -1212,12 +1312,32 @@ export default function AdminPage() {
         <div className="admin-filters" dir={language === "ar" ? "rtl" : "ltr"}>
           <label><Search size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("ui.admin.searchVolunteers")} /></label>
           <select value={wilayaFilter} onChange={(e) => setWilayaFilter(e.target.value)}><option value="">{t("ui.admin.allWilayas")}</option>{[...new Set(volunteers.map((item) => item.wilaya).filter(Boolean))].map((item) => <option key={item}>{item}</option>)}</select>
+          <label className="admin-core-filter"><input type="checkbox" checked={coreMembersOnly} onChange={(event) => setCoreMembersOnly(event.target.checked)} />{t("ui.core.coreFilter")}</label>
         </div>
         <div className="admin-table volunteer-table">
           <div className="table-row table-head"><b>{t("ui.admin.volunteer")}</b><b>{t("ui.admin.email")}</b><b>{t("ui.admin.birth")}</b><b>{t("ui.admin.wilaya")}</b><b>{t("ui.admin.municipality")}</b><b>{t("ui.admin.daira")}</b><b>{t("ui.admin.points")}</b><b>{t("ui.admin.consent")}</b><b>{t("ui.admin.actions")}</b></div>
           {filtered.map((item) => (
             <div className="table-row" key={item.uid}>
-              <span>{item.name} {item.surname}</span><span>{item.email}</span><span>{item.birth}</span><span>{item.wilaya}</span><span>{item.municipality}</span><span>{item.daira}</span><span>{item.points ?? 0}</span><span>{item.acceptedTerms ? t("ui.admin.yes") : t("ui.admin.no")}</span>
+              <span className="member-role-controls">
+                <span className="member-name-line">{item.name} {item.surname}{item.isCoreMember === true && <span className="core-member-badge">{t("ui.core.memberBadge")}</span>}</span>
+                <span className="member-role-editor">
+                  <input
+                    value={Object.prototype.hasOwnProperty.call(memberTitleDrafts, item.uid)
+                      ? memberTitleDrafts[item.uid]
+                      : memberTitleValue(item)}
+                    aria-label={`${t("ui.core.customTitle")} ${item.name || ""} ${item.surname || ""}`}
+                    onChange={(event) => setMemberTitleDrafts((drafts) => ({ ...drafts, [item.uid]:event.target.value }))}
+                  />
+                  <button type="button" disabled={savingMemberId === item.uid} onClick={() => saveMemberTitle(item)}>
+                    {savingMemberId === item.uid ? t("ui.core.saving") : t("ui.core.saveRole")}
+                  </button>
+                </span>
+                <label className="member-core-toggle">
+                  <input type="checkbox" checked={item.isCoreMember === true} onChange={() => toggleCoreMember(item)} />
+                  {t("ui.core.memberBadge")}
+                </label>
+              </span>
+              <span>{item.email}</span><span>{item.birth}</span><span>{item.wilaya}</span><span>{item.municipality}</span><span>{item.daira}</span><span>{item.points ?? 0}</span><span>{item.acceptedTerms ? t("ui.admin.yes") : t("ui.admin.no")}</span>
               <span className="table-actions">
                 <button className="award-action" onClick={() => { setAwardTarget(item); setActionError(""); }}>{t("ui.admin.awardPoints")}</button>
                 <button onClick={() => {
@@ -1343,20 +1463,24 @@ export default function AdminPage() {
         <div className="admin-section-head registrations-head"><h2>{t("ui.admin.challengeEvidence")}</h2></div>
         <div className="admin-table registrations-table">
           <div className="table-row table-head"><b>{t("ui.admin.volunteer")}</b><b>{t("ui.admin.challenge")}</b><b>{t("ui.admin.proof")}</b><b>{t("ui.admin.status")}</b><b>{t("ui.admin.action")}</b></div>
-          {challenges.map((item) => (
+          {challenges.map((item) => {
+            const isCoreMember = volunteers.some((member) => member.uid === item.userId && member.isCoreMember === true);
+            return (
             <div className="table-row" key={item.id}>
-              <span>{item.userName || t("ui.admin.volunteerDefault")}</span>
+              <span>{item.userName || t("ui.admin.volunteerDefault")}{isCoreMember && <span className="core-member-badge">{t("ui.core.memberBadge")}</span>}</span>
               <span>{item.challengeTitle || t("ui.admin.quickChallenge")}</span>
               <span>{item.proofUrl ? <a href={item.proofUrl} target="_blank" rel="noreferrer">{t("ui.admin.viewProof")}</a> : item.proofText || "—"}</span>
               <span>{item.status === "approved" ? t("ui.admin.approved") : item.status === "rejected" ? t("ui.admin.rejected") : t("ui.admin.pendingReview")}</span>
               <span className="table-actions">
                 {(!item.status || item.status === "pending") && <>
-                  <button onClick={() => reviewChallenge(item, "approved")}>{t("ui.admin.approveAwardPoints")}</button>
+                  {!isCoreMember && <button onClick={() => reviewChallenge(item, "approved")}>{t("ui.admin.approveAwardPoints")}</button>}
+                  {isCoreMember && <small className="core-member-challenge-notice">{t("ui.core.notEligibleChallenges")}</small>}
                   <button onClick={() => reviewChallenge(item, "rejected")}>{t("ui.admin.reject")}</button>
                 </>}
               </span>
             </div>
-          ))}
+            );
+          })}
         </div>
         </>}
 

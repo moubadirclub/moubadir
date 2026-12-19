@@ -1,17 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useAuth } from "@/context/AuthContext";
 import { useLanguage } from "@/context/LanguageContext";
+import {
+  compressVolunteerPhoto,
+  getVolunteerPhotoLocally,
+  getVolunteerPhotoURL,
+  subscribeToVolunteerPhoto,
+} from "@/lib/volunteer";
+
+const noLocalPhotoOnServer = () => "";
 
 export default function SettingsPage() {
-  const { user, profile, changePassword, logout, deleteAccount } = useAuth();
+  const { user, profile, changePassword, completeProfile, logout, deleteAccount } = useAuth();
   const { language, t } = useLanguage();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [photoSaving, setPhotoSaving] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoMessage, setPhotoMessage] = useState("");
+  const [failedPreview, setFailedPreview] = useState("");
+  const localPhotoSnapshot = useCallback(
+    () => getVolunteerPhotoLocally(user?.uid, profile?.photoLocalKey),
+    [user?.uid, profile?.photoLocalKey]
+  );
+  const localPhoto = useSyncExternalStore(
+    subscribeToVolunteerPhoto,
+    localPhotoSnapshot,
+    noLocalPhotoOnServer
+  );
+  const profilePhoto = localPhoto || getVolunteerPhotoURL(profile, user);
+  const initials = [profile?.name, profile?.surname]
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2) || "م";
 
   const updatePassword = async (event) => {
     event.preventDefault();
@@ -40,6 +68,33 @@ export default function SettingsPage() {
     }
   };
 
+  const changeProfilePhoto = async (event) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    const input = event.currentTarget;
+    setPhotoError("");
+    setPhotoMessage("");
+    setPhotoSaving(true);
+    try {
+      const photoURL = await compressVolunteerPhoto(file, {
+        readError: t("ui.auth.readImageError"),
+        unsupportedError: t("ui.auth.unsupportedImage"),
+        compressError: t("ui.auth.compressImageError"),
+        tooLargeError: t("ui.auth.largeImageError"),
+      });
+      await completeProfile({ photoURL });
+      setFailedPreview("");
+      setPhotoMessage(t("ui.settings.photoSaved"));
+    } catch (photoSaveError) {
+      setPhotoError(photoSaveError.message === "profile/photo-storage-failed"
+        ? t("ui.settings.photoStorageError")
+        : photoSaveError.message);
+    } finally {
+      setPhotoSaving(false);
+      input.value = "";
+    }
+  };
+
   const origin = typeof window !== "undefined" ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || "");
   const referral = `${process.env.NEXT_PUBLIC_SITE_URL || origin}/?ref=${encodeURIComponent(profile?.referralCode || user?.uid || "")}`;
 
@@ -50,6 +105,32 @@ export default function SettingsPage() {
       <Link href="/">← {t("ui.settings.home")}</Link>
       <section className="settings-card">
         <h1>{t("ui.settings.title")}</h1>
+        <div className="settings-photo-section">
+          <h2>{t("ui.settings.profilePhoto")}</h2>
+          <div className="settings-photo-controls">
+            <div className="settings-photo-preview">
+              {profilePhoto && failedPreview !== profilePhoto
+                ? <Image
+                  src={profilePhoto}
+                  alt=""
+                  width={96}
+                  height={96}
+                  unoptimized
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedPreview(profilePhoto)}
+                />
+                : <span>{initials}</span>}
+            </div>
+            <label className="settings-photo-picker">
+              <span>{photoSaving ? t("ui.settings.photoSaving") : t("ui.settings.choosePhoto")}</span>
+              <input type="file" accept="image/*" disabled={photoSaving} onChange={changeProfilePhoto} />
+            </label>
+          </div>
+          <p className="settings-photo-note">{t("ui.settings.photoLocalNote")}</p>
+          {photoSaving && <p role="status">{t("ui.settings.photoSaving")}</p>}
+          {photoMessage && <p className="settings-photo-success" role="status">{photoMessage}</p>}
+          {photoError && <p className="form-error" role="alert">{photoError}</p>}
+        </div>
         <h2>{t("ui.settings.changePassword")}</h2>
         <form onSubmit={updatePassword}>
           <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} placeholder={t("ui.settings.newPassword")} required />
